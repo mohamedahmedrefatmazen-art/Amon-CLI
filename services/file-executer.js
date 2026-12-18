@@ -1,0 +1,359 @@
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import fs from 'fs/promises';
+import path from 'path';
+import chalk from "chalk";
+import { APP_DATA_DIR, PROJECT_ROOT } from "../config.js";
+import { requestApproval } from "./approvalGate.js";
+import boxen from 'boxen';
+
+// Core file writing logic
+export async function buildProjectFromBlueprint(blueprint, outputRootDir = process.cwd()) {
+  const projectFolderName = blueprint.projectName || 'generated-app';
+  const projectPath = path.join(outputRootDir, projectFolderName);
+
+  console.log(`\n Executing Tool: Building files at ${projectPath}`);
+  
+  const approved = await requestApproval(`Build project structure at ${projectPath}`);
+  if (!approved) {
+    return "Action refused by user.";
+  }
+
+  // Create the project root folder
+  await fs.mkdir(projectPath, { recursive: true });
+
+  // Recursive function to process the nested structure
+  async function processItem(item, currentPath) {
+    if (!item || !item.name) return;
+
+    const itemPath = path.join(currentPath, item.name);
+
+    if (item.type === 'directory') {
+      await fs.mkdir(itemPath, { recursive: true });
+      console.log(`Created Directory: ${path.relative(projectPath, itemPath)}`);
+
+      if (Array.isArray(item.contents)) {
+        for (const subItem of item.contents) {
+          await processItem(subItem, itemPath);
+        }
+      }
+    } else if (item.type === 'file') {
+      await fs.mkdir(path.dirname(itemPath), { recursive: true });
+      await fs.writeFile(itemPath, item.code || item.content || '', 'utf-8');
+      console.log(` Written File: ${path.relative(projectPath, itemPath)}`);
+    }
+  }
+
+  // Process the directories array (which holds the root-level files and folders in nested/tree structure)
+  if (Array.isArray(blueprint.directories)) {
+    for (const item of blueprint.directories) {
+      if (typeof item === 'string') {
+        const fullDirPath = path.join(projectPath, item);
+        await fs.mkdir(fullDirPath, { recursive: true });
+        console.log(`Created Directory (flat): ${item}`);
+      } else {
+        await processItem(item, projectPath);
+      }
+    }
+  }
+
+  // Process the files array
+  if (Array.isArray(blueprint.files)) {
+    for (const file of blueprint.files) {
+      if (typeof file === 'object' && file !== null && file.path) {
+        const fullFilePath = path.join(projectPath, file.path);
+        await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+        await fs.writeFile(fullFilePath, file.content || file.code || '', 'utf-8');
+        console.log(`Written File (flat): ${file.path}`);
+      } else if (typeof file === 'string') {
+        // If it's just a string path (e.g. from the nested schema list of files),
+        // we check if it was already created during the directories traversal.
+        // If not, we create an empty file.
+        const fullFilePath = path.join(projectPath, file);
+        try {
+          await fs.access(fullFilePath);
+        } catch {
+          await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+          await fs.writeFile(fullFilePath, '', 'utf-8');
+          console.log(`  📄 Written Empty File: ${file}`);
+        }
+      }
+    }
+  }
+
+  return `Successfully generated project "${projectFolderName}" with all files and folders written to disk.`;
+}
+
+// Zod Schema representing the recursive structure matching schemas.js
+// Define explicit level schemas up to depth level 3 (matches schemas.js and prevents Gemini API errors with $ref)
+const FileTreeItemLevel3 = z.object({
+  name: z.string().describe("Name of the file or directory"),
+  type: z.enum(["directory", "file"]).describe("Type of the item"),
+  code: z.string().optional().describe("Code content for files (optional)"),
+});
+
+const FileTreeItemLevel2 = z.object({
+  name: z.string().describe("Name of the file or directory"),
+  type: z.enum(["directory", "file"]).describe("Type of the item"),
+  code: z.string().optional().describe("Code content for files (optional)"),
+  contents: z.array(FileTreeItemLevel3).optional().describe("Nested files or directories (Level 3)"),
+});
+
+const FileTreeItemLevel1 = z.object({
+  name: z.string().describe("Name of the file or directory"),
+  type: z.enum(["directory", "file"]).describe("Type of the item"),
+  code: z.string().optional().describe("Code content for files (optional)"),
+  contents: z.array(FileTreeItemLevel2).optional().describe("Nested files or directories (Level 2)"),
+});
+
+// LangChain Tool Declaration for the ReAct Agent
+export const buildProjectTool = tool(
+  async ({ blueprint }) => {
+    return await buildProjectFromBlueprint(blueprint);
+  },
+  {
+    name: "build_project_structure",
+    description: "Takes a project blueprint containing directories and files (with full code content) and creates them on the local disk.",
+    schema: z.object({
+      blueprint: z.object({
+        projectName: z.string().describe("The root directory name for the project"),
+        directories: z.array(FileTreeItemLevel1).describe("List of directories and files in the project."),
+        files: z.array(z.string()).describe("An array of all files that need to be created within those directories (e.g., ['src/app.js', 'tests/app.test.js'])."),
+      }),
+    }),
+  }
+);
+let currentProjectPath = process.cwd();
+// handle a new ui shape uing ink instead of static consoles
+export async function writeFileContentToDisk({ filePath, code }) {
+  const fullFilePath = path.join(currentProjectPath, filePath);
+  await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+  await fs.writeFile(fullFilePath, code ?? "", "utf-8");
+  return `Successfully wrote ${filePath}.`;
+}
+// manage files
+export async function listFiles({ directory }) {
+  const targetDir = path.join(currentProjectPath, directory || '');
+  
+  async function getFiles(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    let files = [];
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        // Skip node_modules and .git
+        if (entry.name !== 'node_modules' && entry.name !== '.git') {
+            files = files.concat(await getFiles(fullPath));
+        }
+      } else {
+        files.push(path.relative(currentProjectPath, fullPath));
+      }
+    }
+    return files;
+  }
+
+  try {
+    const files = await getFiles(targetDir);
+    console.log(`Listed ${files.length} files in ${directory || '(root)'} recursively`);
+    return files.length > 0 ? files.join('\n') : '(directory is empty)';
+  } catch (error) {
+    return `Error: could not read directory "${directory || '(root)'}": ${error.message}`;
+  }
+}
+// read file content
+export async function readFile(args) {
+  let filePath;
+  if (typeof args === 'string') {
+    filePath = args;
+  } else if (args && typeof args === 'object') {
+    filePath = args.filePath;
+  }
+
+  if (!filePath) {
+    return 'Error: filePath argument is missing';
+  }
+
+  const fullFilePath = path.join(currentProjectPath, filePath);
+  try {
+    const stats = await fs.stat(fullFilePath);
+    if (stats.isDirectory()) {
+      return `Error: file "${filePath}" is a directory. To read the contents of a folder/directory, use the 'read_folder' tool instead.`;
+    }
+    return await fs.readFile(fullFilePath, 'utf-8');
+  } catch (error) {
+    return `Error: file "${filePath}" could not be read: ${error.message}`;
+  }
+}
+export async function readFolder(args){
+  let folderPath;
+  if (typeof args === 'string') {
+    folderPath = args;
+  } else if (args && typeof args === 'object') {
+    folderPath = args.folderPath;
+  }
+
+  if (!folderPath) {
+    return 'Error: folderPath argument is missing';
+  }
+
+  const targetDir = path.join(currentProjectPath, folderPath);
+  // console.log(chalk.yellow(`Attempting to read folder at path: ${targetDir}`));
+  try {
+    const entries = await fs.readdir(targetDir, { withFileTypes: true });
+    const files = entries.filter(entry => !entry.isDirectory());
+    return files.map(entry => entry.name);
+  } catch (error) {
+    return `Error: could not read folder "${folderPath}": ${error.message}`;
+  }
+}
+// recursively list project structure
+export async function listProjectStructure({ directory = '.' }) {
+  const targetDir = path.join(currentProjectPath, directory);
+  async function getTree(currentPath) {
+    const entries = await fs.readdir(currentPath, { withFileTypes: true });
+    const tree = [];
+    for (const entry of entries) {
+      // Ignore node_modules, .git, .env
+      if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.env' || entry.name === 'package-lock.json') continue;
+      
+      const itemPath = path.join(currentPath, entry.name);
+      if (entry.isDirectory()) {
+        tree.push({ name: entry.name, type: 'directory', contents: await getTree(itemPath) });
+      } else {
+        tree.push({ name: entry.name, type: 'file' });
+      }
+    }
+    return tree;
+  }
+  return JSON.stringify(await getTree(targetDir), null, 2);
+}
+
+// handle session to save file and data
+const SESSION_FILE = path.join(APP_DATA_DIR, '.session.json');
+
+export async function saveSession(messages, currentProjectPath) {
+  await fs.mkdir(APP_DATA_DIR, {recursive: true})
+  const sessionData = { messages, currentProjectPath };
+  const jsonString = JSON.stringify(sessionData, null, 2);
+  try {
+    await fs.writeFile(SESSION_FILE, jsonString, 'utf-8');
+  } catch (error) {
+    console.warn('Failed to save session:', error.message);
+  }
+}
+export function getCurrentProjectPath() {
+  return currentProjectPath;
+}
+export async function loadSession() {
+  try {
+    const jsonString = await fs.readFile(SESSION_FILE, 'utf-8');
+    const sessionData = JSON.parse(jsonString);
+    
+    // Check if the loaded session belongs to the current directory
+    if (sessionData.currentProjectPath === process.cwd()) {
+      currentProjectPath = sessionData.currentProjectPath;
+      return sessionData.messages;
+    } else {
+      console.log(chalk.yellow(`Session belongs to a different project. Starting fresh.`));
+      return [];
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.log(chalk.yellow(`Warning: could not load prior session (${error.message}). Starting fresh.`));
+    }
+    return [];
+  }
+}
+// function to manage .session file
+export async function archiveCurrentSession() {
+    try {
+        const exists = await fs.access(SESSION_FILE).then(() => true).catch(() => false);
+        if (!exists) return; // nothing to archive
+        await fs.mkdir(APP_DATA_DIR, { recursive: true });
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const archivePath = path.join(APP_DATA_DIR, `.session-archive-${timestamp}.json`);
+        await fs.rename(SESSION_FILE, archivePath);
+        console.log(chalk.gray(`Previous session archived to ${archivePath}`));
+    } catch (error) {
+        console.log(chalk.yellow(`Could not archive previous session: ${error.message}`));
+    }
+} 
+export async function modifyProjectStructure({ actions }) {
+  const results = [];
+  for (const action of actions) {
+    const approved = await requestApproval(`Modify project: ${action.type} on ${action.path}`);
+    if (!approved) {
+        results.push(`Action refused by user: ${action.type} on ${action.path}`);
+        continue;
+    }
+    const fullPath = path.join(currentProjectPath, action.path);
+    try {
+      switch (action.type) {
+        case 'create_file':
+          await fs.mkdir(path.dirname(fullPath), { recursive: true });
+          await fs.writeFile(fullPath, action.content || '', 'utf-8');
+          results.push(`Created file: ${action.path}`);
+          break;
+        case 'create_directory':
+          await fs.mkdir(fullPath, { recursive: true });
+          results.push(`Created directory: ${action.path}`);
+          break;
+        case 'delete_file':
+          await fs.unlink(fullPath);
+          results.push(`Deleted file: ${action.path}`);
+          break;
+        case 'delete_directory':
+          await fs.rm(fullPath, { recursive: true, force: true });
+          results.push(`Deleted directory: ${action.path}`);
+          break;
+        case 'rename':
+          const newFullPath = path.join(currentProjectPath, action.newPath);
+          await fs.rename(fullPath, newFullPath);
+          results.push(`Renamed: ${action.path} to ${action.newPath}`);
+          break;
+      }
+    } catch (error) {
+      results.push(`Error performing ${action.type} on ${action.path}: ${error.message}`);
+    }
+  }
+  return results.join('\n');
+}
+export async function createProjectSkeleton({ projectName, directories = [], files = [] }, outputRootDir = PROJECT_ROOT) {
+  const projectFolderName = projectName || "generated-app";
+  const projectPath = path.join(outputRootDir, projectFolderName);
+
+  // Check if it already exists
+  try {
+    await fs.access(projectPath);
+    console.log(chalk.red(`\n Project directory "${projectPath}" already exists.`));
+    return `Error: Project directory "${projectPath}" already exists. Please use incremental modification tools instead.`;
+  } catch (error) {
+    // Directory doesn't exist, proceed.
+  }
+
+  const approved = await requestApproval(`Create project skeleton at ${projectPath}`);
+  if (!approved) {
+    return "Action refused by user.";
+  }
+
+  console.log(`\n Creating skeleton at ${projectPath}`);
+  await fs.mkdir(projectPath, { recursive: true });
+
+  for (const dir of directories) {
+    await fs.mkdir(path.join(projectPath, dir), { recursive: true });
+    console.log(`Created Directory: ${dir}`);
+  }
+
+  for (const file of files) {
+    const fullFilePath = path.join(projectPath, file);
+    await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+    // Empty placeholder for now — write_file_content fills these in next.
+    await fs.writeFile(fullFilePath, "", "utf-8");
+    console.log(`Created Empty File: ${file}`);
+  }
+
+  // Remember the root so write_file_content can find it later.
+  currentProjectPath = projectPath;
+
+  return `Skeleton created for "${projectFolderName}". Now call create file content once for EACH file listed above to fill in real code.`;
+}
