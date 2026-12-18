@@ -1,0 +1,165 @@
+import { getTools } from './registry.js';
+import { createChatCompletionWithFallback } from '../services/aiClient.js';
+import { SYSTEM_INSTRUCTION } from '../ai/prompts.js';
+import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
+import { MemoryManager } from './memory.js';
+import { retrieveContext } from './retriever.js'; // Add import
+import chalk from 'chalk';
+
+export class AmonKernel {
+    constructor() {
+        this.messages = this.initializeMessages();
+        this.activeModes = ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
+        this.memory = new MemoryManager();
+    }
+
+    initializeMessages() {
+        try {
+            const saved = loadSession(getCurrentProjectPath());
+            return saved && saved.length > 0 ? saved : [{ role: 'system', content: SYSTEM_INSTRUCTION }];
+        } catch (e) {
+            console.warn(chalk.yellow('[Kernel] Failed to load session, starting fresh.'));
+            return [{ role: 'system', content: SYSTEM_INSTRUCTION }];
+        }
+    }
+
+    setModes(modes) {
+        this.activeModes = modes;
+    }
+
+    async getSystemPrompt() {
+        const context = await this.memory.getContextPrompt();
+        let prompt = `${SYSTEM_INSTRUCTION}\n\n${context}`;
+
+        if (this.activeModes.includes('dga')) {
+            prompt += `\n\n[DGA SYSTEM ACTIVE: YOU ARE A DGA DESIGN SYSTEM EXPERT. 
+            MANDATORY RULES:
+            1. STRICTLY adhere to the component specifications in 'get_dga_component_spec'.
+            2. ALWAYS use CSS custom properties from 'dga-standard/dga-tokens.css' (e.g., var(--dga-color-1)).
+            3. dga-standard/dga-tokens.css IS A READ-ONLY PROJECT ASSET. NEVER modify, delete, or attempt to overwrite this file.
+            4. NEVER hardcode hex colors, pixel values for spacing, or font sizes.
+            5. If a component is missing from the DGA mapping, DO NOT invent it; use 'get_dga_component_spec' to verify or ask for clarification.
+            Failure to follow these rules constitutes a violation of the DGA Design System.]`;
+        }
+        return prompt;
+    }
+
+    async detectIntent(userPrompt) {
+        const classificationPrompt = `Analyze the prompt: "${userPrompt}"
+        Return ONLY a comma-separated list of these tags: core, project, figma, dga, planning, misc.
+        Example: core, project`;
+
+        try {
+            const response = await createChatCompletionWithFallback({
+                messages: [{ role: 'user', content: classificationPrompt }],
+                tools: [],
+            });
+
+            let tags = [];
+            if (response && response.choices && response.choices[0]) {
+                tags = response.choices[0].message.content.split(',').map(t => t.trim().toLowerCase());
+            }
+
+            // Only include 'core' and 'project' as baseline.
+            const allowedTags = ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
+            const detectedTags = tags.filter(t => allowedTags.includes(t));
+            const validatedModes = [...new Set(['core', 'project', ...detectedTags])];
+            
+            return validatedModes;
+        } catch (e) {
+            console.error(chalk.yellow('[Kernel] Intent detection failed, falling back to all modes.'));
+            return ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
+        }
+    }
+
+    async run(userPrompt) {
+        const detectedModes = await this.detectIntent(userPrompt);
+        this.setModes(detectedModes);
+        console.log(chalk.dim(`[Kernel] Mode detected: ${detectedModes.join(', ')}`));
+
+        // RAG Retrieval
+        const ragContext = await retrieveContext(userPrompt, 10);
+        const ragContent = ragContext.map(item => `Source: ${item.source}\nContent: ${item.chunk}`).join('\n\n---\n\n');
+        console.log(chalk.dim('[Kernel] RAG context retrieved.'));
+
+        const systemPrompt = await this.getSystemPrompt();
+        // Inject RAG context into system prompt
+        this.messages[0].content = `${systemPrompt}\n\n[LONG-TERM KNOWLEDGE RETRIEVED:\n${ragContent}\n]`;
+
+        this.messages.push({ role: 'user', content: userPrompt });
+
+        while (true) {
+            const toolsMap = getTools(this.activeModes);
+
+            const tools = Object.entries(toolsMap).map(([name]) => ({
+                type: 'function',
+                function: {
+                    name,
+                    description: `Executes ${name}.`,
+                    parameters: { type: "object", properties: {} }
+                }
+            }));
+
+            const response = await createChatCompletionWithFallback({
+                messages: this.messages,
+                tools: tools,
+            });
+
+            if (!response || !response.choices || response.choices.length === 0) {
+                return "The AI returned an empty response. Please try again.";
+            }
+
+            const message = response.choices[0].message;
+            this.messages.push(message);
+
+            if (message.tool_calls && message.tool_calls.length > 0) {
+                for (const toolCall of message.tool_calls) {
+                    const toolName = toolCall.function.name;
+                    const toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+                    const toolFunc = toolsMap[toolName];
+
+                    let result;
+                    if (toolFunc) {
+                        try {
+                            result = await toolFunc(toolArgs);
+                            if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
+                                await this.updateSummaryAfterAction(toolName, toolArgs, result);
+                            }
+                        } catch (error) {
+                            result = `Error executing tool ${toolName}: ${error.message}`;
+                        }
+                    } else {
+                        result = `Error: Tool ${toolName} not found.`;
+                    }
+
+                    this.messages.push({
+                        role: 'tool',
+                        tool_call_id: toolCall.id,
+                        content: typeof result === 'string' ? result : JSON.stringify(result)
+                    });
+                }
+                continue;
+            } else {
+                await saveSession(this.messages, getCurrentProjectPath());
+                return message.content;
+            }
+        }
+    }
+
+    async updateSummaryAfterAction(toolName, args, result) {
+        const summaryPrompt = `Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}, update the project summary. 
+        Return ONLY a JSON object with these fields: currentFocus (string), keyDecisions (array of strings), recentChanges (array of strings).`;
+
+        try {
+            const response = await createChatCompletionWithFallback({
+                messages: [{ role: 'user', content: summaryPrompt }],
+                tools: [],
+            });
+            const newSummary = JSON.parse(response.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim());
+            await this.memory.updateProjectSummary(newSummary);
+            console.log(chalk.dim('[Kernel] Project memory updated.'));
+        } catch (e) {
+            console.error(chalk.yellow('[Kernel] Failed to update project memory:', e.message));
+        }
+    }
+}
