@@ -1,0 +1,315 @@
+// --- Tool 1: skeleton only, NO code anywhere in this schema ---
+// This tool's entire job is to plan folder/file PATHS for a NEW project. 
+// Do not use this tool on an existing project.
+export const generateFileTreeStructure = [
+    {
+        type: 'function',
+        function: {
+            name: 'generate_project_structure',
+            description:
+                'Creates the empty skeleton of a NEW project: its directories and file paths only, with NO code content. ' +
+                'Call this ONLY when starting a brand new project. After this succeeds, you will call write_file_content ' +
+                'once for EACH file listed here, to actually write that file\'s real code. ' +
+                'Do not use this for existing projects. For existing projects, just use modify_file or write_file_content directly.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    projectName: {
+                        type: 'string',
+                        description: 'The kebab-case name of the project\'s root folder, e.g. "my-auth-service".',
+                    },
+                    directories: {
+                        type: 'array',
+                        items: { type: 'string' },
+                        description: 'Flat list of every directory path to create, relative to the project root, e.g. ["src", "src/routes", "tests"].',
+                    },
+                    files: {
+                        type: 'array',
+                        items: { type: 'string' },
+                        description: 'Flat list of every file path that will need real code written to it later, e.g. ["src/app.js", "package.json", "tests/app.test.js"].',
+                    },
+                },
+                required: ['projectName', 'directories', 'files'],
+            },
+        },
+    },
+];
+
+// --- Tool 2: exactly one file's content per call ---
+// Small, focused JSON payload — a single file's code is far less likely
+// to have a nesting/escaping mistake than an entire project's worth at once.
+export const writeFileContent = {
+    type: 'function',
+    function: {
+        name: 'write_file_content',
+        description:
+            'Writes the complete, real, production-ready code for ONE file into the project. ' +
+            'Use this when creating a new file in a newly generated project skeleton. ' +
+            'Never truncate the code and never leave placeholders or TODO comments in place of real logic. ',
+        parameters: {
+            type: 'object',
+            properties: {
+                filePath: {
+                    type: 'string',
+                    description: 'The exact file path to write to.',
+                },
+                code: {
+                    type: 'string',
+                    description: 'The complete source code (or manifest content) for this single file. No markdown code fences, no placeholders.',
+                },
+            },
+            required: ['filePath', 'code'],
+        },
+    },
+};
+
+export const modifyFileTool = {
+    type: 'function',
+    function: {
+        name: 'modify_file',
+        description:
+            'Modifies or updates the content of ONE existing file in the project. ' +
+            'Use this for any request to update, refactor, or extend existing code. ' +
+            'ALWAYS call read_file FIRST to see the actual current content before making changes. ' +
+            'This tool will completely overwrite the file with the new content you provide. ' +
+            'Ensure the code you write is complete and functional.',
+        parameters: {
+            type: 'object',
+            properties: {
+                filePath: {
+                    type: 'string',
+                    description: 'The exact file path to modify, e.g. "src/app.js".',
+                },
+                code: {
+                    type: 'string',
+                    description: 'The complete, updated source code for this file. No markdown code fences, no placeholders.',
+                },
+            },
+            required: ['filePath', 'code'],
+        },
+    },
+};
+
+export const executeTerminalCommands = {
+    type: 'function',
+    function: {
+        name: 'execute_terminal_command',
+        description:
+            'Execute a terminal command in the project directory. Only use this after generate_project_structure ' +
+            'and write_file_content have been called for every file. Use this to install dependencies and run scripts ' +
+            'to verify the project works, e.g. execute_terminal_command({command: "npm install", cwd: "project-name"}).',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: {
+                    type: 'string',
+                    description: 'The terminal command to execute, e.g. "npm install", "npm run test", "node src/index.js".',
+                },
+                cwd: {
+                    type: 'string',
+                    description: 'The directory to run the command in, relative to where the agent is running (usually the generated project\'s folder name). Default is the current directory.',
+                },
+            },
+            required: ['command'],
+        },
+    },
+};
+// file executer schema
+export const listFilesTool = {
+    type: 'function',
+    function: {
+        name: 'list_files',
+        description: 'List all the files in the requested directory Only use this after write `@` ',
+         parameters: {
+            type: 'object',
+            properties: {
+                directory: {
+                    type: 'string',
+                    description: 'The directory to list files in, e.g. "src", "tests".',
+                },
+            },        
+            required: ['directory'],
+         }
+    }
+}
+
+export const listProjectStructureTool = {
+    type: 'function',
+    function: {
+        name: 'list_project_structure',
+        description: 'Recursively lists the entire directory and file structure of the project. Use this to understand the codebase of an existing project.',
+        parameters: {
+            type: 'object',
+            properties: {
+                directory: {
+                    type: 'string',
+                    description: 'The root directory to start listing from, e.g. "." for current directory.',
+                },
+            },
+            required: ['directory'],
+        },
+    },
+};
+
+export const readFileTool = {
+    type: 'function',
+    function: {
+        name: 'read_file',
+        description: 'Reads the contents of a file at the specified path. Useful for reviewing existing code before modifying it.',
+        parameters: {
+            type: 'object',
+            properties: {
+                filePath: {
+                    type: 'string',
+                    description: 'The exact file path to read from, e.g. "src/app.js".',
+                },
+            },
+            required: ['filePath'],
+        },
+    },
+};
+export const readFolderTool = {
+    type: 'function',
+    function: {
+        name: 'read_folder',
+        description: 'Reads the contents of a folder at the specified path. Useful for reviewing existing code before modifying it.',
+        parameters: {
+            type: 'object',
+            properties: {
+                folderPath: {
+                    type: 'string',
+                    description: 'The exact folder path to read from, e.g. "src".',
+                },
+            },
+            required: ['folderPath'],
+        },
+    },
+}
+export const extractUserStoriesTool = {
+    type: 'function',
+    function: {
+        name: 'extract_user_stories',
+        description: 'Extracts user stories from the provided PRD document.',
+        parameters: {
+            type: 'object',
+            properties: {
+                stories: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            id: { type: 'string', description: 'auto generated id for each story' },
+                            title: { type: 'string', description: 'title of the story' },
+                            description: { type: 'string', description: 'description of the story' },
+                            acceptanceCriteria: {
+                                type: 'array',
+                                items: { type: 'string' },
+                                description: 'acceptance criteria of the story',
+                            },
+                        },
+                        required: ['id', 'title', 'description', 'acceptanceCriteria'],
+                    },
+                },
+            },
+            required: ['stories'],
+        },
+    }
+}
+// read figam files through URL
+export const readFigmaDesignTool  = {
+    type: 'function',
+    function: {
+        name: 'read_figma_design',
+        description: 'Reads a Figma design from a URL and returns a summary of its layout, colors, text content, ' +
+            'and structure. Use this when the user shares a Figma link and wants you to build UI matching it. ' +
+            'The URL must include a selected node (right-click a frame in Figma -> Copy link to selection), ' +
+            'not just a bare file link.',
+        parameters: {
+            type: 'object',
+            properties: {
+                figmaUrl: {
+                    type: 'string',
+                    description: 'The full Figma URL, including the node-id query parameter.',
+                },
+            }
+        },
+        required: ['figmaUrl'],
+    }
+}
+export const modifyProjectStructureTool = {
+    type: 'function',
+    function: {
+        name: 'modify_project_structure',
+        description:
+            'Modifies the directory/file structure of an EXISTING project. Use this to add new files, add new directories, ' +
+            'rename, or delete files/folders. DO NOT use this to recreate the whole project. ' +
+            'Specify the changes as a list of actions.',
+        parameters: {
+            type: 'object',
+            properties: {
+                actions: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            type: { type: 'string', enum: ['create_file', 'create_directory', 'delete_file', 'delete_directory', 'rename'] },
+                            path: { type: 'string', description: 'The path of the file/directory to act upon.' },
+                            newPath: { type: 'string', description: 'The new path (only for rename).' },
+                            content: { type: 'string', description: 'Initial content for new files.' }
+                        },
+                        required: ['type', 'path']
+                    }
+                }
+            },
+            required: ['actions']
+        }
+    }
+};
+// plan mode
+export const proposePlanTool  = {
+    type: 'function',
+    function: {
+        name: 'propose_plan',
+        description:
+            'Use this INSTEAD of any write/delete/execute tool when the user\'s request is large, involves ' +
+            'restructuring the project, deleting or moving many files, or otherwise carries meaningful risk. ' +
+            'Present a clear, numbered, step-by-step plan and STOP — do not make any changes until the user ' +
+            'explicitly approves. Small, simple, low-risk requests do NOT need this — use your normal tools directly.',
+        parameters: {
+            type: 'object',
+            properties: {
+                plan: { type: 'string', description: 'The numbered step-by-step plan, in plain text.' },
+            },
+            required: ['plan'],
+        }
+    }        
+}
+export const exitPlanModeTool = {
+    type: 'function',
+    function: {
+        name: 'exit_plan_mode',
+        description: 
+            'Call this after presenting a plan and receiving the user\'s reply, once you have judged whether ' +
+            'they approved it or want changes.',
+        parameters: {
+            type: 'object',
+            properties: {
+                approved: { type: 'boolean', description: 'true if the user approved the plan, false if they want changes.' },
+                reason: { type: 'string', description: 'If not approved, a short summary of what they want changed.' },
+            },
+            required: ['approved']
+        }
+    }
+}
+
+export const applyDgaStandardTool = {
+    type: 'function',
+    function: {
+        name: 'apply_dga_standard',
+        description: 'Analyzes project files (HTML/CSS) against the cached DGA Design System to identify and suggest standardization changes.',
+        parameters: {
+            type: 'object',
+            properties: {},
+        }
+    }
+};

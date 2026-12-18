@@ -1,0 +1,137 @@
+import { GoogleGenerativeAI } from "@google/generative-ai";
+
+let genAI = null;
+
+function getGeminiClient(apiKey) {
+    if (!genAI) {
+        genAI = new GoogleGenerativeAI(apiKey);
+    }
+    return genAI;
+}
+
+// 1. Convert your tools to Gemini's format (functionDeclarations)
+function convertToolsToGeminiFormat(tools) {
+    if (!tools || tools.length === 0) return [];
+    return [{
+        functionDeclarations: tools.map(t => ({
+            name: t.function.name,
+            description: t.function.description,
+            parameters: t.function.parameters
+        }))
+    }];
+}
+
+// 2. Convert messages to Gemini's history format
+// Gemini roles are "user" and "model".
+// System prompt is separated.
+function convertMessagesForGemini(messages) {
+    let systemInstruction = "";
+    const history = [];
+
+    for (const msg of messages) {
+        if (msg.role === "system") {
+            systemInstruction += (systemInstruction ? "\n\n" : "") + msg.content;
+            continue;
+        }
+
+        if (msg.role === "tool" || msg.role === "function") {
+            history.push({
+                role: "user",
+                parts: [{
+                    functionResponse: {
+                        name: msg.name || msg.tool_call_id || "unknown", 
+                        response: { content: msg.content }
+                    }
+                }]
+            });
+            continue;
+        }
+
+        if (msg.role === "assistant") {
+            if (msg._geminiParts) {
+                history.push({ role: "model", parts: msg._geminiParts });
+                continue;
+            }
+
+            const parts = [];
+            if (msg.content) parts.push({ text: msg.content });
+            
+            if (msg.tool_calls) {
+                for (const tc of msg.tool_calls) {
+                    const args = typeof tc.function.arguments === 'string' 
+                        ? JSON.parse(tc.function.arguments) 
+                        : tc.function.arguments;
+                    parts.push({
+                        functionCall: {
+                            name: tc.function.name,
+                            args
+                        }
+                    });
+                }
+            }
+            history.push({ role: "model", parts: parts.length > 0 ? parts : [{ text: "" }] });
+            continue;
+        }
+
+        // Plain User messages
+        history.push({ role: "user", parts: [{ text: msg.content }] });
+    }
+
+    return { systemInstruction, history };
+}
+
+// 3. Convert Gemini response back to OpenAI shape
+function convertGeminiResponseToOpenAIShape(response) {
+    if (!response || !response.candidates || response.candidates.length === 0) {
+        console.error("Gemini response candidates is missing or empty:", JSON.stringify(response));
+        throw new Error("Invalid Gemini response format (candidates empty)");
+    }
+    const candidate = response.candidates[0];
+    if (!candidate.content) {
+        console.error("Gemini candidate content is missing:", JSON.stringify(candidate));
+        throw new Error("Invalid Gemini response format (candidate content missing)");
+    }
+    const message = {
+        role: "assistant",
+        content: null,
+        _geminiParts: candidate?.content?.parts || []
+    };
+
+    const parts = candidate?.content?.parts || [];
+    const textPart = parts.find(p => p.text);
+    if (textPart) message.content = textPart.text;
+
+    const functionCalls = parts.filter(p => p.functionCall);
+    if (functionCalls.length > 0) {
+        message.tool_calls = functionCalls.map((fc, index) => ({
+            id: `call_${Date.now()}_${index}`,
+            type: "function",
+            function: {
+                name: fc.functionCall.name,
+                arguments: JSON.stringify(fc.functionCall.args || {}),
+            },
+        }));
+    }
+
+    const finish_reason = functionCalls.length > 0 ? "tool_calls" : "stop";
+
+    return { choices: [{ message, finish_reason }] };
+}
+
+export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.1-flash-lite") {
+    const client = getGeminiClient(apiKey);
+    const { systemInstruction, history } = convertMessagesForGemini(messages);
+    
+    const modelInstance = client.getGenerativeModel({ 
+        model,
+        systemInstruction: systemInstruction ? { text: systemInstruction } : undefined
+    });
+    const geminiTools = convertToolsToGeminiFormat(tools);
+    const result = await modelInstance.generateContent({
+        contents: history,
+        tools: geminiTools.length > 0 ? geminiTools : undefined,
+    });
+
+    const response = await result.response;
+    return convertGeminiResponseToOpenAIShape(response);
+}
