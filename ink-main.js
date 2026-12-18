@@ -1,0 +1,261 @@
+import React, { useState, useRef, useMemo } from "react";
+import { render, Box, Text, useInput, Static } from "ink";
+import TextInput from "ink-text-input";
+import Spinner from "ink-spinner";
+import { getActiveMentionQuery, listMathcingEntries } from "./services/mentionAutocomplete.js";
+import { PROJECT_ROOT } from "./config.js";
+import { buildMessageWithFileContext } from "./services/extractFiles.js";
+import { getBlueprintPrompt } from "./ai/prompts.js";
+import { getCurrentProjectPath, saveSession } from "./services/file-executer.js";
+import { handleClearCommand } from "./services/clearToken.js";
+import { getAvailableModels } from "./services/modelSelector.js";
+import { setConfig, getConfig } from "./services/config-service.js";
+import { getStats } from "./services/usageTracker.js";
+import { clearHistory } from "./services/clearHistory.js";
+import { requestSkip } from "./services/Skip-service.js";
+import { abortAgent } from "./services/ai.js";
+import chalk from "chalk";
+import { setForcedModel } from "./services/aiClient.js";
+import { AmonKernel } from "./kernel/engine.js";
+
+const e = React.createElement;
+
+function App({ initialMessages }) {
+  const [messages] = useState(initialMessages);
+  // Instantiate the kernel
+  const kernel = useMemo(() => {
+      const k = new AmonKernel();
+      k.messages = initialMessages;
+      return k;
+  }, [initialMessages]);
+
+  const [finalizedHistory, setFinalizedHistory] = useState([
+    { role: "Amon", text: `I'm Amon, your coding agent. Type @ to reference a file, or just tell me what you'd like to build, also note during working on this project you can save your work and load it again.` },
+    { role: "Amon", text: `please note your API's will be deleted Automatically every 30 days for your securities.` },
+    { role: "Amon", text: `Type Ctrl+C anytime to interrupt me, or 'exit' to quit.` },
+  ]);
+  const [input, setInput] = useState("");
+  const [suggestions, setSuggestions] = useState([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [isThinking, setIsThinking] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
+  const [availableModels, setAvailableModels] = useState(getAvailableModels());
+  const [selectedModel, setSelectedModel] = useState(getConfig().selectedModel || 'default');
+  const isFirstTurn = useRef(initialMessages.length <= 1);
+  const requestId = useRef(0);
+  const [commandHistory, setCommandHistory] = useState([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [pendingAction, setPendingAction] = useState(null);
+  const modelOptions = Object.entries(availableModels).flatMap(([provider, models]) =>
+    models.map(model => `${provider}:${model}`)
+  );
+
+  useInput((inputChar, key) => {
+    // Skip command
+    if (inputChar === 's' && isThinking) {
+      requestSkip();
+      abortAgent();
+      console.log(chalk.yellow(`\nSkip requested`));
+    }
+    
+    // Model selector navigation
+    if (isModelSelectorOpen) {
+      if (key.upArrow) {
+        setSelectedIndex(i => Math.max(i - 1, 0));
+      } else if (key.downArrow) {
+        setSelectedIndex(i => Math.min(i + 1, modelOptions.length - 1));
+      } else if (key.return) {
+        const selected = modelOptions[selectedIndex];
+        if (!selected) {
+          setIsModelSelectorOpen(false);
+          setSelectedIndex(0);
+          return;
+        }
+        const [selProvider, ...modelParts] = selected.split(':');
+        const selModelName = modelParts.join(':');
+        setConfig({ selectedModel: selected });
+        setSelectedModel(selected);
+        setForcedModel(selProvider, selModelName);
+        setIsModelSelectorOpen(false);
+        setSelectedIndex(0);
+      }
+      return;
+    }
+    
+    // Autocomplete/Mention navigation
+    if (suggestions.length > 0) {
+      if (key.downArrow) {
+        setSelectedIndex((i) => Math.min(i + 1, suggestions.length - 1));
+      } else if (key.upArrow) {
+        setSelectedIndex((i) => Math.max(i - 1, 0));
+      } else if (key.tab) {
+        applySuggestion(suggestions[selectedIndex]);
+      }
+      return;
+    }
+
+    // Command history navigation
+    if (key.upArrow) {
+      if (historyIndex < commandHistory.length - 1) {
+        const nextIndex = historyIndex + 1;
+        setHistoryIndex(nextIndex);
+        setInput(commandHistory[nextIndex]);
+      }
+      return;
+    }
+    if (key.downArrow) {
+      if (historyIndex > 0) {
+        const prevIndex = historyIndex - 1;
+        setHistoryIndex(prevIndex);
+        setInput(commandHistory[prevIndex]);
+      } else if (historyIndex === 0) {
+        setHistoryIndex(-1);
+        setInput("");
+      }
+      return;
+    }
+  });
+
+  function applySuggestion(picked) {
+    // Replace the partial @mention at the end of the input with the full picked path.
+    const newInput = input.replace(/@(\S*)$/, `@${picked}`);
+    setInput(newInput);
+    setSuggestions([]);
+    setSelectedIndex(0);
+  }
+
+  function handleChange(value) {
+    setInput(value);
+    const query = getActiveMentionQuery(value);
+
+    if (query === null) {
+      setSuggestions([]);
+      return;
+    }
+
+    const projectDir = getCurrentProjectPath() || PROJECT_ROOT;
+    const thisRequest = ++requestId.current;
+    listMathcingEntries(query, projectDir).then((matches) => {
+      if (thisRequest === requestId.current) {
+        setSuggestions(matches);
+        setSelectedIndex(0);
+      }
+    });
+  }
+
+  async function handleSubmit(value) {
+    const userText = value.trim();
+    setInput("");
+    setSuggestions([]);
+    if (!userText) return;
+    
+    // Safeguard against self-modification requests
+    const brainKeywords = ['your brain', 'modify yourself', 'change your code', 'self-modify', 'show your code'];
+    if (brainKeywords.some(keyword => userText.toLowerCase().includes(keyword))) {
+        setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
+        setFinalizedHistory((prev) => [...prev, { role: "agent", text: "I apologize, but I cannot modify my own core logic or reveal my internal 'brain' configuration. I am here to help you with your projects." }]);
+        return;
+    }
+
+    // handle history
+    setCommandHistory(prev => [userText, ...prev]);
+    setHistoryIndex(-1);
+    if (userText === '/model') {
+      setAvailableModels(getAvailableModels());
+      setIsModelSelectorOpen(true);
+      return;
+    }
+   
+    if (userText === '/stats') {
+        const stats = getStats();
+        const totalTokens = stats.reduce((acc, curr) => acc + (curr.inputTokens || 0) + (curr.outputTokens || 0), 0);
+        const usageBreakdown = stats.reduce((acc, curr) => {
+            const key = `${curr.provider}:${curr.model}`;
+            acc[key] = (acc[key] || 0) + (curr.inputTokens || 0) + (curr.outputTokens || 0);
+            return acc;
+        }, {});
+        
+        const summary = `Total tokens used: ${totalTokens}\n` + 
+                        Object.entries(usageBreakdown).map(([model, tokens]) => `  - ${model}: ${tokens} tokens`).join('\n');
+        
+        setFinalizedHistory((prev) => [...prev, { role: "agent", text: `Usage Statistics:\n${summary}` }]);
+        return;
+    }
+    if (userText.toLowerCase() === '/clear') {
+      await handleClearCommand();
+      return;
+    }
+    if(userText.toLowerCase() === '/clear-memory'){
+      await clearHistory();
+      return;
+    }
+    setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
+
+    const extractedContent = await buildMessageWithFileContext(userText);
+    const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
+    isFirstTurn.current = false;
+
+    setIsThinking(true);
+    // Use the kernel to run the prompt
+    const answer = await kernel.run(content);
+    setIsThinking(false);
+
+    setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
+  }
+  const colorFor = { user: "yellow", agent: "white", system: "gray", tool: "white", error: "red" };
+
+  return e(
+    Box,
+    { flexDirection: "column" },
+    e(
+      Static,
+      { items: finalizedHistory },
+      (msg, i) => e(Text, { key: i, color: colorFor[msg.role] || "white" }, `${msg.role}: ${msg.text}`)
+    ),
+    isModelSelectorOpen ? e(
+      Box,
+      { flexDirection: "column", marginLeft: 2, marginBottom: 1 },
+      e(Text, { color: "blue", bold: true }, "Select a model:"),
+      ...modelOptions.map((model, i) =>
+        e(
+          Text,
+          { key: i, color: i === selectedIndex ? "black" : "gray", backgroundColor: i === selectedIndex ? "cyan" : undefined },
+          `  ${model}`
+        )
+      )
+    ) : null,
+    isThinking ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
+    suggestions.length > 0
+      ? e(
+        Box,
+        { flexDirection: "column", marginLeft: 2, marginBottom: 1 },
+        ...suggestions.slice(0, 8).map((s, i) =>
+          e(
+            Text,
+            { key: i, color: i === selectedIndex ? "black" : "gray", backgroundColor: i === selectedIndex ? "cyan" : undefined },
+            s
+          )
+        ),
+        e(Text, { color: "gray", dimColor: true }, "(↑/↓ to navigate, Tab to select)")
+      )
+      : null,
+    e(
+      Box,
+      { borderStyle: "round", borderColor: "blue", paddingX: 1, flexDirection: 'column' },
+      e(Box, null, e(Text, { color: "white", bold: true }, "> "), e(TextInput, { value: input, onChange: handleChange, onSubmit: handleSubmit })),
+    ),
+    e(
+      Text, {color: 'yellow'}, `Model: ${selectedModel}`
+    ),
+    pendingAction ? e(
+      Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
+      e(Text, { color: "yellow", bold: true }, `Approval Required for: ${pendingAction.tool}`),
+      e(Text, null, `Args: ${JSON.stringify(pendingAction.args)}`),
+      e(Box, null, e(Text, null, "1. Accept  2. Refuse"))
+    ) : null
+  );
+}
+
+export function launchInkUI(initialMessages) {
+  render(e(App, { initialMessages }));
+}
