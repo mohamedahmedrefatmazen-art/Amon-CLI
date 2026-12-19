@@ -34,10 +34,10 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
 
 - [x] ✅ Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
 - [x] ✅ Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
-- [ ] Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
+- [x] ✅ Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
   - [x] ✅ `executeCommand`
   - [x] ✅ `writeFileContentToDisk` and `readFile`
-  - [ ] `pruneContext` and `getTools`
+  - [x] ✅ `pruneContext` and `getTools` (found: `getToolDefinitions` throws because `TOOL_DEFINITIONS_BY_NAME` is never defined; locked in by a test, fixed in Phase 1 item 1.1)
 - [x] ✅ Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
   - A casual greeting (“how are you”) with no tool calls
   - Create a simple HTML and CSS project with no frameworks
