@@ -48,9 +48,14 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
   - Run a PRD from `sample-prd.md`
   - Stop in the middle of a task
   - [x] ✅ Baseline results recorded in `SMOKE-TESTS.md`: 3 pass (1 greeting, 6 `/model`, 7 PRD), 5 fail (2, 3, 4, 5, 8)
-  - [ ] Find out why every model failed during the smoke run (rate limit, expired key, or code bug), without opening any key
-  - [ ] Re-run scenarios 4 and 5 for a real baseline: all models failed, so the edit and the approval prompt were never actually tested
-  - [ ] Re-run scenario 2 for a real baseline: the tester refused a harmless `mkdir` inside the scratch folder, which skewed the result
+  - [x] ✅ Find out why every model failed during the smoke run (rate limit, expired key, or code bug), without opening any key. Result: mostly a code bug, plus some provider limits:
+    1. Pressing `1` to approve in the inquirer prompt is also sent to the Ink chat input as a message (`ink-main.js` keeps `TextInput` active while the agent works).
+    2. That stray user message lands between a tool call and its result, so Gemini rejects the conversation with HTTP 400 (“function response turn comes immediately after a function call turn”).
+    3. Each failed model is removed for the rest of the session (`services/aiClient.js`, `failedModels`), so one broken turn knocks out every model.
+    4. When all models are gone, `aiClient.js:375` returns `console.log(...)` (undefined), so the user sees “The AI returned an empty response”.
+    5. Provider side: Gemini 3 Flash Preview returned 429 (quota), Gemma 4 31B 503 (busy), one model timed out. Gemini 3.1 Flash Lite answered 200, so the keys are valid.
+  - [x] ✅ Re-run scenarios 4 and 5 for a real baseline: both FAIL. 4: hangs after approval, HTTP 400, `notes.txt` unchanged. 5: refusal blocks the command, but the repeat gets no prompt; after a restart, Accept runs `npm -v` once and the `1` is also sent as a chat message
+  - [x] ✅ Re-run scenario 2 for a real baseline: FAIL. With approvals given, it hangs after HTTP 400 and leaves an empty `generated-app`; no HTML or CSS written
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
   - [x] ✅ Shebang added
   - [ ] `npm link` and `amon` confirmed by hand (owner)
@@ -70,7 +75,7 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 | 1.4 | Maximum loop limit (25 steps, configurable) | `kernel/engine.js` | `while (true)` can keep spending tokens forever | Mock keeps requesting a tool; the loop stops at the limit with a clear message |
 | 1.5 | Path guard: every read and write must stay inside the project folder | `services/file-executer.js` | `../../` can currently write anywhere on the machine | Writing to `../outside.txt` is refused |
 | 1.6 | Verify results after execution: after a write, read the file back and return its size; after creating a folder, confirm it exists | `services/file-executer.js` | So success is real | The test confirms the file actually exists on disk |
-| 1.7 | Move approval from inquirer to Ink, and cover file writes too, not only commands | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval | Refusal scenario in `SMOKE-TESTS.md` |
+| 1.7 | Move approval from inquirer to Ink, cover file writes too, not only commands, and disable the chat input while the agent is working or waiting for approval | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval. Confirmed in Phase 0: the approval key `1` is also sent as a chat message, lands between a tool call and its result, and makes Gemini reject the turn with HTTP 400. This is the main reason scenarios 2, 4 and 5 fail | Refusal scenario in `SMOKE-TESTS.md`; a test confirms no user message can be added between a tool call and its result |
 | 1.8 | Remove intent detection and the memory update after every file, both behind a feature flag | `kernel/engine.js` | They double cost and time. Memory updates once at the end of the task | Fewer calls per task, and the old behavior returns when the flag is on |
 | 1.9 | Run RAG only when the mode needs it (DGA, for example) | `kernel/engine.js` | “How are you” doesn’t need a vector store search | The greeting scenario doesn’t call the retriever |
 | 1.10 | `pruneContext` never separates a tool call from its result | `services/aiClient.js` | OpenAI and DeepSeek reject the conversation if they are separated | Test with messages that cross the limit at a tool call |
