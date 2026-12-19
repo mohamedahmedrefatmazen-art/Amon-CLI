@@ -32,10 +32,13 @@ Rules for every phase:
 
 Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets up a way to tell when something breaks.
 
-- [ ] Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
-- [ ] Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
+- [x] ✅ Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
+- [x] ✅ Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
 - [ ] Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
-- [ ] Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
+  - [x] ✅ `executeCommand`
+  - [x] ✅ `writeFileContentToDisk` and `readFile`
+  - [ ] `pruneContext` and `getTools`
+- [x] ✅ Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
   - A casual greeting (“how are you”) with no tool calls
   - Create a simple HTML and CSS project with no frameworks
   - Create an empty folder and confirm it was actually created
@@ -45,6 +48,8 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
   - Run a PRD from `sample-prd.md`
   - Stop in the middle of a task
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
+  - [x] ✅ Shebang added
+  - [ ] `npm link` and `amon` confirmed by hand (owner)
 - [ ] Tag `v0.1-baseline` on main before starting Phase 1.
 
 The phase is done when `npm test` passes and all 8 scenarios are recorded with their current results, including the failing ones. Those failing scenarios are exactly what Phase 1 will fix.
