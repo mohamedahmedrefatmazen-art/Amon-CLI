@@ -7,7 +7,7 @@
     "amon": "./server.js"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test --experimental-test-module-mocks \"tests/**/*.test.js\""
   },
   "keywords": [],
   "author": "",
