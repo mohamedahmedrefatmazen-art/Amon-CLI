@@ -47,6 +47,7 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
   - `/model` and switch models
   - Run a PRD from `sample-prd.md`
   - Stop in the middle of a task
+  - [x] ✅ Baseline results recorded in `SMOKE-TESTS.md`: 3 pass (1 greeting, 6 `/model`, 7 PRD), 5 fail (2, 3, 4, 5, 8)
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
   - [x] ✅ Shebang added
   - [ ] `npm link` and `amon` confirmed by hand (owner)
