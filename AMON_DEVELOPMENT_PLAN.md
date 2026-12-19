@@ -48,6 +48,9 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
   - Run a PRD from `sample-prd.md`
   - Stop in the middle of a task
   - [x] ✅ Baseline results recorded in `SMOKE-TESTS.md`: 3 pass (1 greeting, 6 `/model`, 7 PRD), 5 fail (2, 3, 4, 5, 8)
+  - [ ] Find out why every model failed during the smoke run (rate limit, expired key, or code bug), without opening any key
+  - [ ] Re-run scenarios 4 and 5 for a real baseline: all models failed, so the edit and the approval prompt were never actually tested
+  - [ ] Re-run scenario 2 for a real baseline: the tester refused a harmless `mkdir` inside the scratch folder, which skewed the result
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
   - [x] ✅ Shebang added
   - [ ] `npm link` and `amon` confirmed by hand (owner)
@@ -61,7 +64,7 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 
 | # | Change | File | Why | Test |
 | --- | --- | --- | --- | --- |
-| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"` | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one |
+| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"`, and fix `getToolDefinitions`, which crashes because `TOOL_DEFINITIONS_BY_NAME` is never defined | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one. The Phase 0 test that expects the `ReferenceError` is replaced by one that expects real definitions |
 | 1.2 | Validate arguments before execution (zod is already installed) | `kernel/engine.js` | A tool called without `filePath` must return a clear error to the model, not “Successfully wrote undefined” | Calling `write_file_content` without `code` returns an error |
 | 1.3 | Wrap `JSON.parse` in try, and return the error to the model as the tool result | `kernel/engine.js` | Malformed arguments currently crash the whole session | Mock returns broken JSON, and the session continues |
 | 1.4 | Maximum loop limit (25 steps, configurable) | `kernel/engine.js` | `while (true)` can keep spending tokens forever | Mock keeps requesting a tool; the loop stops at the limit with a clear message |
@@ -75,8 +78,17 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 | 1.12 | The model stays fixed for the whole task, and a warning appears if it changes | `services/aiClient.js` | A task can start on Groq and finish on Kimi without you knowing | The warning appears when fallback kicks in |
 | 1.13 | When all models fail, return a real error instead of `return console.log(...)` | `services/aiClient.js` | It currently returns undefined | The test confirms the message reaches the user |
 | 1.14 | Stopping actually works: the signal reaches `kernel.run` and every call, and the key becomes Esc instead of `s` | `services/ai.js`, `kernel/engine.js` and `ink-main.js` | Stopping currently doesn’t stop anything, and the `s` key triggers a skip while typing | Stop scenario in `SMOKE-TESTS.md` |
+| 1.15 | After a refused action, the agent tells the user and ends the turn cleanly instead of hanging or retrying forever | `kernel/engine.js` | Found in the Phase 0 smoke run: scenario 2 hung for over 3 minutes after one refusal | Mock returns a tool call, approval is refused, and the loop ends with a clear message |
+| 1.16 | Creating an empty folder uses a direct folder tool, not a whole project skeleton | `services/file-executer.js`, `kernel/registry.js` and `ai/schemas.js` | Found in the Phase 0 smoke run: asked for a `photos` folder, Amon proposed a `generated-app` skeleton instead | The test creates a folder, confirms it exists on disk and is empty |
 
-The phase is done when the two failing scenarios (“empty folder” and “HTML without frameworks”) pass, and the rest of the 8 keep working.
+**Phase 0 todo tests that Phase 1 must turn into passing tests:**
+
+- [ ] Path escaping the project folder is refused (1.5)
+- [ ] A missing `filePath` or `code` returns an error (1.2)
+- [ ] `pruneContext` never separates a tool call from its result (1.10)
+- [ ] Every tool has a real JSON schema with `required` (1.1)
+
+The phase is done when all 4 todo tests above pass, smoke scenarios 2 (HTML), 3 (empty folder), 5 (refuse and accept a command) and 8 (stop) pass, scenario 4 either passes or shows a clear error that reaches the user, and the rest of the 8 keep working.
 
 ## Phase 2: Tools
 
@@ -124,6 +136,8 @@ Branch: `feature/polish`. These are the things that turn Amon into a daily work 
 - [ ] **Non-interactive mode:** `amon -p "..."` prints the reply and exits, so I can use it in scripts.
 - [ ] **Model list in a config file** instead of hardcoded, so I can update it without changing code.
 - [ ] **Dependency cleanup:** confirm `langchain` and `@langchain/core` are unused and remove them, and remove the `path` package from npm.
+- [ ] **Clean install works with current npm:** newer npm blocks the install scripts of `sharp` and `protobufjs`, so a fresh `npm install` gives an Amon that crashes at startup (`sharp-win32-x64.node` not found). Found in Phase 0. Fix it with npm's `allowScripts` setting, or load `@xenova/transformers` only when RAG is used.
+- [ ] **Line endings for `server.js`:** `npm link` and `npm install -g` rewrite the bin file to LF, which leaves `server.js` modified in git. Found in Phase 0. Add a `.gitattributes` rule (`server.js text eol=lf`).
 - [ ] **Name fixes:** `listMathcingEntries`, `file-executer`, and `kernal-plan`.
 - [ ] **`package.json`:** fill in the description, author, and repository.
 - [ ] **New README:** installation, supported models, commands, and a screenshot or GIF of the interface.
