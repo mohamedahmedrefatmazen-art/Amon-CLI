@@ -1,0 +1,139 @@
+# Amon CLI Development Plan
+
+Dec 18, 2026 · @Mohammed
+
+## Goal and principles
+
+Goal: make Amon a CLI agent I can rely on for daily work. It reads code, edits it precisely, runs commands safely, and never reports “done” unless the work actually happened.
+
+The plan has 5 phases. Each phase lives on its own branch and merges into main only after its tests pass. Each phase is one spec for the SDD workflow in Orca (ADE). The order is deliberate: safety net first, then core fixes, then new tools, then the interface.
+
+**Principles:**
+
+- **Correctness before features:** every tool returns a real result or a clear error.
+- **No writes without approval:** every file change or terminal command is shown first and I approve it, unless I turned on auto-approval myself.
+- **One small change at a time:** each commit changes one thing, so if something breaks I can revert it easily.
+- **Same model for the whole task:** no silent model switching in the middle of the work.
+
+## How we keep changes from breaking anything
+
+The project has no tests today, so any change could break something without anyone noticing. That is why Phase 0 is entirely a safety net, and no code changes happen before it.
+
+Rules for every phase:
+
+1. **One branch per phase:** work happens on `feature/...`, and main stays working at all times.
+2. **Tests first:** before changing any part, write a test that captures its current behavior. After the change, the old test must still pass, and the new one too.
+3. **Manual smoke test before merge:** run the same fixed scenarios (defined in Phase 0) and confirm the results are the same or better.
+4. **Feature flag for big changes:** any new behavior that could affect the work (such as removing intent detection) gets a config setting that restores the old behavior.
+5. **No merge without reviewing the diff:** I review every changed line before it enters main.
+6. **Tag before every big merge** (`v0.1-before-phase1`, for example), so I can roll back in seconds if something breaks.
+
+## Phase 0: Safety net
+
+Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets up a way to tell when something breaks.
+
+- [ ] Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
+- [ ] Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
+- [ ] Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
+- [ ] Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
+  - A casual greeting (“how are you”) with no tool calls
+  - Create a simple HTML and CSS project with no frameworks
+  - Create an empty folder and confirm it was actually created
+  - Edit one line in an existing file
+  - Run a command (`npm -v`), refuse it once and accept it once
+  - `/model` and switch models
+  - Run a PRD from `sample-prd.md`
+  - Stop in the middle of a task
+- [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
+- [ ] Tag `v0.1-baseline` on main before starting Phase 1.
+
+The phase is done when `npm test` passes and all 8 scenarios are recorded with their current results, including the failing ones. Those failing scenarios are exactly what Phase 1 will fix.
+
+## Phase 1: Core fixes
+
+Branch: `feature/core-fixes`. This is the most important phase, because it fixes the reason Amon says “done” without doing anything. Each item here is its own commit.
+
+| # | Change | File | Why | Test |
+| --- | --- | --- | --- | --- |
+| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"` | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one |
+| 1.2 | Validate arguments before execution (zod is already installed) | `kernel/engine.js` | A tool called without `filePath` must return a clear error to the model, not “Successfully wrote undefined” | Calling `write_file_content` without `code` returns an error |
+| 1.3 | Wrap `JSON.parse` in try, and return the error to the model as the tool result | `kernel/engine.js` | Malformed arguments currently crash the whole session | Mock returns broken JSON, and the session continues |
+| 1.4 | Maximum loop limit (25 steps, configurable) | `kernel/engine.js` | `while (true)` can keep spending tokens forever | Mock keeps requesting a tool; the loop stops at the limit with a clear message |
+| 1.5 | Path guard: every read and write must stay inside the project folder | `services/file-executer.js` | `../../` can currently write anywhere on the machine | Writing to `../outside.txt` is refused |
+| 1.6 | Verify results after execution: after a write, read the file back and return its size; after creating a folder, confirm it exists | `services/file-executer.js` | So success is real | The test confirms the file actually exists on disk |
+| 1.7 | Move approval from inquirer to Ink, and cover file writes too, not only commands | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval | Refusal scenario in `SMOKE-TESTS.md` |
+| 1.8 | Remove intent detection and the memory update after every file, both behind a feature flag | `kernel/engine.js` | They double cost and time. Memory updates once at the end of the task | Fewer calls per task, and the old behavior returns when the flag is on |
+| 1.9 | Run RAG only when the mode needs it (DGA, for example) | `kernel/engine.js` | “How are you” doesn’t need a vector store search | The greeting scenario doesn’t call the retriever |
+| 1.10 | `pruneContext` never separates a tool call from its result | `services/aiClient.js` | OpenAI and DeepSeek reject the conversation if they are separated | Test with messages that cross the limit at a tool call |
+| 1.11 | Failed models are retried after a few minutes (cooldown) instead of being removed for the whole session | `services/aiClient.js` | Any temporary 429 removes the model until the app closes | A model that failed once comes back after the cooldown |
+| 1.12 | The model stays fixed for the whole task, and a warning appears if it changes | `services/aiClient.js` | A task can start on Groq and finish on Kimi without you knowing | The warning appears when fallback kicks in |
+| 1.13 | When all models fail, return a real error instead of `return console.log(...)` | `services/aiClient.js` | It currently returns undefined | The test confirms the message reaches the user |
+| 1.14 | Stopping actually works: the signal reaches `kernel.run` and every call, and the key becomes Esc instead of `s` | `services/ai.js`, `kernel/engine.js` and `ink-main.js` | Stopping currently doesn’t stop anything, and the `s` key triggers a skip while typing | Stop scenario in `SMOKE-TESTS.md` |
+
+The phase is done when the two failing scenarios (“empty folder” and “HTML without frameworks”) pass, and the rest of the 8 keep working.
+
+## Phase 2: Tools
+
+Branch: `feature/tools`. These are the tools Amon needs to work on real, existing projects, not only to build new projects from scratch. Every tool has a schema and a test.
+
+| Tool | What it does | Notes |
+| --- | --- | --- |
+| `edit_file` | Replaces a specific piece of text with new text inside a file | The most important tool in this phase. Returns an error if the old text is missing or appears more than once. The file must have been read in the same session before editing |
+| `search` | Searches for a word or regex in the code | Returns the file name and line number, and skips `node_modules` and `.git` |
+| `glob` | Finds files by pattern, such as `**/*.component.ts` | A faster alternative to `list_files` for large projects |
+| `read_file` (improved) | Reads part of a file by line numbers (offset and limit) | So large files don’t eat the context |
+| `git_status` and `git_diff` | Read the state of the repo | Read-only, no approval needed |
+| `git_commit` | Makes a commit | Needs approval, and never pushes |
+| `run_tests` | Runs the project’s test command | Detects the command from `package.json` |
+
+Also in this phase:
+
+- [ ] `modify_file` becomes `edit_file`, and any full rewrite of an existing file requires explicit approval.
+- [ ] Split the system prompt into a short base part plus one part per mode (DGA and planning). DGA rules are not repeated in the base prompt.
+- [ ] Remove the “expert with no limits” line and the model introduction line from the prompt.
+
+The phase is done when Amon can edit one line in a large file without touching the rest of it, confirmed by a test that compares the file before and after the edit.
+
+## Phase 3: Interface
+
+Branch: `feature/ui`. The goal is to see what Amon is doing while it does it, and to approve changes while looking at them.
+
+- [ ] **Streaming:** the reply appears as it is written, instead of “Thinking...” followed by the whole reply at once.
+- [ ] **Markdown and syntax highlighting:** code appears colored and formatted.
+- [ ] **Live tool activity:** one line per tool (`✎ Writing src/app.ts`, `$ npm install ✓`), with long output collapsed and expandable.
+- [ ] **Diff before every edit:** added lines in green and removed lines in red, with Accept, Reject, and “Accept all in this task” under it.
+- [ ] **Status bar:** current model, token count for the session, and the working folder.
+- [ ] **Slash command menu:** typing `/` shows the commands with a short description, plus a new `/help`.
+- [ ] **Role names:** `You` and `Amon` in different colors instead of `user:` and `agent:`.
+- [ ] **Cleanup:** remove the “brain keywords” guard, and cut the welcome message down to two lines.
+
+The phase is done when every scenario in `SMOKE-TESTS.md` passes in the new interface, with no inquirer or ora output appearing inside Ink.
+
+## Phase 4: Polish
+
+Branch: `feature/polish`. These are the things that turn Amon into a daily work tool rather than an experiment.
+
+- [ ] **`AMON.md` file:** holds the project’s rules and is read automatically at the start of every session. Add an `/init` command that writes a first draft of it after reading the project.
+- [ ] **Approval modes:** `ask` (default) and `auto-edits` (auto-approves file edits only; commands still ask). The mode is switched with `/mode`.
+- [ ] **Non-interactive mode:** `amon -p "..."` prints the reply and exits, so I can use it in scripts.
+- [ ] **Model list in a config file** instead of hardcoded, so I can update it without changing code.
+- [ ] **Dependency cleanup:** confirm `langchain` and `@langchain/core` are unused and remove them, and remove the `path` package from npm.
+- [ ] **Name fixes:** `listMathcingEntries`, `file-executer`, and `kernal-plan`.
+- [ ] **`package.json`:** fill in the description, author, and repository.
+- [ ] **New README:** installation, supported models, commands, and a screenshot or GIF of the interface.
+
+The phase is done when I can install Amon on a clean machine with `npm install -g` and use it on a real work project without going back to the code.
+
+## Definition of done
+
+Amon is ready to rely on for work when all of these are true:
+
+- [ ] No tool returns “success” without verifying the result on disk.
+- [ ] No write or command happens without my approval, except in a mode I turned on myself.
+- [ ] Amon edits part of a file without rewriting the whole file.
+- [ ] Stopping actually halts the work in under two seconds.
+- [ ] A single task finishes on the same model, or shows a clear warning if the model changes.
+- [ ] `npm test` passes, and every scenario in `SMOKE-TESTS.md` passes.
+- [ ] I used it for a full week on a real Angular project, with no problem that forced me to fix the code by hand.
+
+**Tag order:** `v0.1-baseline`, then `v0.2-core`, then `v0.3-tools`, then `v0.4-ui`, and finally `v1.0`.
