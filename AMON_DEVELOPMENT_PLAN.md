@@ -59,7 +59,7 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
   - [x] ✅ Shebang added
   - [ ] `npm link` and `amon` confirmed by hand (owner)
-- [ ] Tag `v0.1-baseline` on main before starting Phase 1.
+- [x] ✅ Tag `v0.1-baseline` on main before starting Phase 1. (merged as `d1052a6`, tag pushed)
 
 The phase is done when `npm test` passes and all 8 scenarios are recorded with their current results, including the failing ones. Those failing scenarios are exactly what Phase 1 will fix.
 
@@ -85,6 +85,7 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 | 1.14 | Stopping actually works: the signal reaches `kernel.run` and every call, and the key becomes Esc instead of `s` | `services/ai.js`, `kernel/engine.js` and `ink-main.js` | Stopping currently doesn’t stop anything, and the `s` key triggers a skip while typing | Stop scenario in `SMOKE-TESTS.md` |
 | 1.15 | After a refused action, the agent tells the user and ends the turn cleanly instead of hanging or retrying forever | `kernel/engine.js` | Found in the Phase 0 smoke run: scenario 2 hung for over 3 minutes after one refusal | Mock returns a tool call, approval is refused, and the loop ends with a clear message |
 | 1.16 | Creating an empty folder uses a direct folder tool, not a whole project skeleton | `services/file-executer.js`, `kernel/registry.js` and `ai/schemas.js` | Found in the Phase 0 smoke run: asked for a `photos` folder, Amon proposed a `generated-app` skeleton instead | The test creates a folder, confirms it exists on disk and is empty |
+| 1.17 | Restore saved sessions: `initializeMessages` calls the async `loadSession()` without `await`, so it gets a Promise and every session starts fresh | `kernel/engine.js` | Found while preparing Phase 1: saved work is never loaded back | A saved session for the current folder is loaded on start; a session from another folder is not |
 
 **Phase 0 todo tests that Phase 1 must turn into passing tests:**
 

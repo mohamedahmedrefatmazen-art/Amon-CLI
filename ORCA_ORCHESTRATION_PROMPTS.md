@@ -622,7 +622,7 @@ Run each phase only after the previous one is tagged. Before dispatching, the co
 
 ``` text
 Phase 1, Core fixes. Branch: feature/core-fixes. Tag after merge: v0.2-core.
-Items: plan table 1.1 to 1.16, one task and one commit each.
+Items: plan table 1.1 to 1.17, one task and one commit each.
 Order: 1.1 -> 1.2 -> 1.3 (same file, sequential). 1.5 -> 1.6 -> 1.16 sequential
  (same file). 1.10 -> 1.11 -> 1.12 -> 1.13 sequential (same file).
  1.4, 1.8, 1.9 and 1.15 come after 1.3 (kernel/engine.js). 1.7 and 1.14 touch
