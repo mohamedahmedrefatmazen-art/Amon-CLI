@@ -24,24 +24,43 @@ mock.module('../services/aiClient.js', {
 
 const { getTools, getToolDefinitions } = await import('../kernel/registry.js');
 
-const coreNames = ['read_file', 'list_files', 'execute_terminal_command'];
+const expected = {
+  core: [
+    'execute_terminal_command', 'list_files', 'list_folder',
+    'list_project_structure', 'read_file', 'read_folder',
+  ],
+  project: [
+    'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
+  ],
+  figma: ['read_figma_design'],
+  dga: ['apply_dga_skill', 'apply_dga_standard', 'generate_dga_component'],
+  planning: ['propose_plan'],
+  misc: ['extract_user_stories_from_file', 'load_ncr_file'],
+};
 
-test('core includes file access and terminal commands', () => {
+for (const [mode, names] of Object.entries(expected)) {
+  test(`getTools returns exactly the ${mode} tools`, () => {
+    const tools = getTools([mode]);
+    assert.deepEqual(Object.keys(tools).sort(), names);
+    for (const name of names) assert.equal(typeof tools[name], 'function', name);
+  });
+}
+
+test('core excludes project file writes and modifications', () => {
   const tools = getTools(['core']);
-  for (const name of coreNames) assert.equal(typeof tools[name], 'function', name);
+  assert.equal('write_file_content' in tools, false);
+  assert.equal('modify_file' in tools, false);
 });
 
-test('project adds writing and modification to core', () => {
+test('core and project expose exactly their combined tools', () => {
   const tools = getTools(['core', 'project']);
-  for (const name of [...coreNames, 'write_file_content', 'modify_file']) {
-    assert.equal(typeof tools[name], 'function', name);
-  }
+  assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to the union of all six modes', () => {
-  const modes = ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
-  const union = Object.assign({}, ...modes.map(mode => getTools([mode])));
-  assert.deepEqual(getTools(), union);
+test('getTools defaults to all 17 tools across the six modes', () => {
+  const names = Object.keys(getTools()).sort();
+  assert.equal(names.length, 17);
+  assert.deepEqual(names, Object.values(expected).flat().sort());
 });
 
 // getToolDefinitions is currently broken and unused. Phase 1 item 1.1 covers schemas.
