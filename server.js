@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import dotenv from 'dotenv';
 dotenv.config();
 import { getBlueprintPrompt, SYSTEM_INSTRUCTION } from './ai/prompts.js';

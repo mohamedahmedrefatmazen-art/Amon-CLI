@@ -32,10 +32,13 @@ Rules for every phase:
 
 Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets up a way to tell when something breaks.
 
-- [ ] Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
-- [ ] Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
-- [ ] Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
-- [ ] Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
+- [x] ✅ Add a lightweight test runner (`node:test`, built into Node, no new dependency) and an `npm test` script.
+- [x] ✅ Build a **mock provider**: a fake model that returns recorded responses, so tests run without API keys and without spending tokens.
+- [x] ✅ Write tests that capture the current behavior of the parts that will change: `writeFileContentToDisk`, `readFile`, `executeCommand`, `pruneContext`, and `getTools`.
+  - [x] ✅ `executeCommand`
+  - [x] ✅ `writeFileContentToDisk` and `readFile`
+  - [x] ✅ `pruneContext` and `getTools` (found: `getToolDefinitions` throws because `TOOL_DEFINITIONS_BY_NAME` is never defined; locked in by a test, fixed in Phase 1 item 1.1)
+- [x] ✅ Write a `SMOKE-TESTS.md` file with 8 fixed scenarios to run by hand before every merge:
   - A casual greeting (“how are you”) with no tool calls
   - Create a simple HTML and CSS project with no frameworks
   - Create an empty folder and confirm it was actually created
@@ -44,7 +47,18 @@ Branch: `chore/safety-net`. This phase changes no behavior in Amon. It only sets
   - `/model` and switch models
   - Run a PRD from `sample-prd.md`
   - Stop in the middle of a task
+  - [x] ✅ Baseline results recorded in `SMOKE-TESTS.md`: 3 pass (1 greeting, 6 `/model`, 7 PRD), 5 fail (2, 3, 4, 5, 8)
+  - [x] ✅ Find out why every model failed during the smoke run (rate limit, expired key, or code bug), without opening any key. Result: mostly a code bug, plus some provider limits:
+    1. Pressing `1` to approve in the inquirer prompt is also sent to the Ink chat input as a message (`ink-main.js` keeps `TextInput` active while the agent works).
+    2. That stray user message lands between a tool call and its result, so Gemini rejects the conversation with HTTP 400 (“function response turn comes immediately after a function call turn”).
+    3. Each failed model is removed for the rest of the session (`services/aiClient.js`, `failedModels`), so one broken turn knocks out every model.
+    4. When all models are gone, `aiClient.js:375` returns `console.log(...)` (undefined), so the user sees “The AI returned an empty response”.
+    5. Provider side: Gemini 3 Flash Preview returned 429 (quota), Gemma 4 31B 503 (busy), one model timed out. Gemini 3.1 Flash Lite answered 200, so the keys are valid.
+  - [x] ✅ Re-run scenarios 4 and 5 for a real baseline: both FAIL. 4: hangs after approval, HTTP 400, `notes.txt` unchanged. 5: refusal blocks the command, but the repeat gets no prompt; after a restart, Accept runs `npm -v` once and the `1` is also sent as a chat message
+  - [x] ✅ Re-run scenario 2 for a real baseline: FAIL. With approvals given, it hangs after HTTP 400 and leaves an empty `generated-app`; no HTML or CSS written
 - [ ] Add the shebang `#!/usr/bin/env node` as the first line of `server.js`, and confirm `npm link` makes the `amon` command work.
+  - [x] ✅ Shebang added
+  - [ ] `npm link` and `amon` confirmed by hand (owner)
 - [ ] Tag `v0.1-baseline` on main before starting Phase 1.
 
 The phase is done when `npm test` passes and all 8 scenarios are recorded with their current results, including the failing ones. Those failing scenarios are exactly what Phase 1 will fix.
@@ -55,13 +69,13 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 
 | # | Change | File | Why | Test |
 | --- | --- | --- | --- | --- |
-| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"` | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one |
+| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"`, and fix `getToolDefinitions`, which crashes because `TOOL_DEFINITIONS_BY_NAME` is never defined | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one. The Phase 0 test that expects the `ReferenceError` is replaced by one that expects real definitions |
 | 1.2 | Validate arguments before execution (zod is already installed) | `kernel/engine.js` | A tool called without `filePath` must return a clear error to the model, not “Successfully wrote undefined” | Calling `write_file_content` without `code` returns an error |
 | 1.3 | Wrap `JSON.parse` in try, and return the error to the model as the tool result | `kernel/engine.js` | Malformed arguments currently crash the whole session | Mock returns broken JSON, and the session continues |
 | 1.4 | Maximum loop limit (25 steps, configurable) | `kernel/engine.js` | `while (true)` can keep spending tokens forever | Mock keeps requesting a tool; the loop stops at the limit with a clear message |
 | 1.5 | Path guard: every read and write must stay inside the project folder | `services/file-executer.js` | `../../` can currently write anywhere on the machine | Writing to `../outside.txt` is refused |
 | 1.6 | Verify results after execution: after a write, read the file back and return its size; after creating a folder, confirm it exists | `services/file-executer.js` | So success is real | The test confirms the file actually exists on disk |
-| 1.7 | Move approval from inquirer to Ink, and cover file writes too, not only commands | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval | Refusal scenario in `SMOKE-TESTS.md` |
+| 1.7 | Move approval from inquirer to Ink, cover file writes too, not only commands, and disable the chat input while the agent is working or waiting for approval | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval. Confirmed in Phase 0: the approval key `1` is also sent as a chat message, lands between a tool call and its result, and makes Gemini reject the turn with HTTP 400. This is the main reason scenarios 2, 4 and 5 fail | Refusal scenario in `SMOKE-TESTS.md`; a test confirms no user message can be added between a tool call and its result |
 | 1.8 | Remove intent detection and the memory update after every file, both behind a feature flag | `kernel/engine.js` | They double cost and time. Memory updates once at the end of the task | Fewer calls per task, and the old behavior returns when the flag is on |
 | 1.9 | Run RAG only when the mode needs it (DGA, for example) | `kernel/engine.js` | “How are you” doesn’t need a vector store search | The greeting scenario doesn’t call the retriever |
 | 1.10 | `pruneContext` never separates a tool call from its result | `services/aiClient.js` | OpenAI and DeepSeek reject the conversation if they are separated | Test with messages that cross the limit at a tool call |
@@ -69,8 +83,17 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 | 1.12 | The model stays fixed for the whole task, and a warning appears if it changes | `services/aiClient.js` | A task can start on Groq and finish on Kimi without you knowing | The warning appears when fallback kicks in |
 | 1.13 | When all models fail, return a real error instead of `return console.log(...)` | `services/aiClient.js` | It currently returns undefined | The test confirms the message reaches the user |
 | 1.14 | Stopping actually works: the signal reaches `kernel.run` and every call, and the key becomes Esc instead of `s` | `services/ai.js`, `kernel/engine.js` and `ink-main.js` | Stopping currently doesn’t stop anything, and the `s` key triggers a skip while typing | Stop scenario in `SMOKE-TESTS.md` |
+| 1.15 | After a refused action, the agent tells the user and ends the turn cleanly instead of hanging or retrying forever | `kernel/engine.js` | Found in the Phase 0 smoke run: scenario 2 hung for over 3 minutes after one refusal | Mock returns a tool call, approval is refused, and the loop ends with a clear message |
+| 1.16 | Creating an empty folder uses a direct folder tool, not a whole project skeleton | `services/file-executer.js`, `kernel/registry.js` and `ai/schemas.js` | Found in the Phase 0 smoke run: asked for a `photos` folder, Amon proposed a `generated-app` skeleton instead | The test creates a folder, confirms it exists on disk and is empty |
 
-The phase is done when the two failing scenarios (“empty folder” and “HTML without frameworks”) pass, and the rest of the 8 keep working.
+**Phase 0 todo tests that Phase 1 must turn into passing tests:**
+
+- [ ] Path escaping the project folder is refused (1.5)
+- [ ] A missing `filePath` or `code` returns an error (1.2)
+- [ ] `pruneContext` never separates a tool call from its result (1.10)
+- [ ] Every tool has a real JSON schema with `required` (1.1)
+
+The phase is done when all 4 todo tests above pass, smoke scenarios 2 (HTML), 3 (empty folder), 5 (refuse and accept a command) and 8 (stop) pass, scenario 4 either passes or shows a clear error that reaches the user, and the rest of the 8 keep working.
 
 ## Phase 2: Tools
 
@@ -118,6 +141,8 @@ Branch: `feature/polish`. These are the things that turn Amon into a daily work 
 - [ ] **Non-interactive mode:** `amon -p "..."` prints the reply and exits, so I can use it in scripts.
 - [ ] **Model list in a config file** instead of hardcoded, so I can update it without changing code.
 - [ ] **Dependency cleanup:** confirm `langchain` and `@langchain/core` are unused and remove them, and remove the `path` package from npm.
+- [ ] **Clean install works with current npm:** newer npm blocks the install scripts of `sharp` and `protobufjs`, so a fresh `npm install` gives an Amon that crashes at startup (`sharp-win32-x64.node` not found). Found in Phase 0. Fix it with npm's `allowScripts` setting, or load `@xenova/transformers` only when RAG is used.
+- [ ] **Line endings for `server.js`:** `npm link` and `npm install -g` rewrite the bin file to LF, which leaves `server.js` modified in git. Found in Phase 0. Add a `.gitattributes` rule (`server.js text eol=lf`).
 - [ ] **Name fixes:** `listMathcingEntries`, `file-executer`, and `kernal-plan`.
 - [ ] **`package.json`:** fill in the description, author, and repository.
 - [ ] **New README:** installation, supported models, commands, and a screenshot or GIF of the interface.

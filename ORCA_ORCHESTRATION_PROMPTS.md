@@ -622,13 +622,15 @@ Run each phase only after the previous one is tagged. Before dispatching, the co
 
 ``` text
 Phase 1, Core fixes. Branch: feature/core-fixes. Tag after merge: v0.2-core.
-Items: plan table 1.1 to 1.14, one task and one commit each.
-Order: 1.1 -> 1.2 -> 1.3 (same file, sequential). 1.5 and 1.6 sequential
+Items: plan table 1.1 to 1.16, one task and one commit each.
+Order: 1.1 -> 1.2 -> 1.3 (same file, sequential). 1.5 -> 1.6 -> 1.16 sequential
  (same file). 1.10 -> 1.11 -> 1.12 -> 1.13 sequential (same file).
- 1.4, 1.8 and 1.9 come after 1.3 (kernel/engine.js). 1.7 and 1.14 touch the UI
- and run after the engine items.
-Each item turns its Phase 0 test.todo into a passing test where one exists.
-Gate before merge: the owner runs SMOKE-TESTS.md; scenarios 2 and 3 must now pass.
+ 1.4, 1.8, 1.9 and 1.15 come after 1.3 (kernel/engine.js). 1.7 and 1.14 touch
+ the UI and run after the engine items.
+Each item turns its Phase 0 test.todo into a passing test where one exists
+ (1.1, 1.2, 1.5, 1.10).
+Gate before merge: SMOKE-TESTS.md is run; scenarios 2, 3, 5 and 8 must now pass,
+ and scenario 4 passes or shows a clear error to the user.
 ```
 
 ``` text
