@@ -2,7 +2,7 @@
 // Substitute a registry spy for disk writes while keeping the real write schema.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileContent } from '../ai/schemas.js';
+import { modifyProjectStructureTool, writeFileContent } from '../ai/schemas.js';
 import { createMockProvider, textReply, toolCallReply } from './helpers/mockProvider.js';
 
 let provider;
@@ -11,6 +11,7 @@ mock.module('../services/config-service.js', { namedExports: { getConfig } });
 const saveSession = mock.fn();
 const loadSession = mock.fn(async () => []);
 const write = mock.fn(() => 'written');
+const getToolDefinitions = mock.fn(() => [writeFileContent]);
 class AllModelsFailedError extends Error {}
 const beginTask = mock.fn();
 const endTask = mock.fn();
@@ -19,8 +20,8 @@ mock.module('../services/aiClient.js', {
 });
 mock.module('../kernel/registry.js', {
     namedExports: {
-        getTools: () => ({ write_file_content: write, external: write }),
-        getToolDefinitions: () => [writeFileContent],
+        getTools: () => ({ write_file_content: write, modify_project_structure: write, external: write }),
+        getToolDefinitions,
     },
 });
 mock.module('../services/file-executer.js', {
@@ -209,6 +210,9 @@ test('executes a no-argument tool with empty or omitted arguments', async () => 
 });
 
 async function runCall(args, extra = [], name = 'write_file_content') {
+    if (name === 'modify_project_structure') {
+        getToolDefinitions.mock.mockImplementationOnce(() => [modifyProjectStructureTool]);
+    }
     write.mock.resetCalls();
     provider = createMockProvider([
         toolCallReply(name, args), textReply('Done'), ...extra,
@@ -231,6 +235,24 @@ for (const [args, reason] of [
         assert.equal(write.mock.callCount(), 0);
     });
 }
+
+for (const [actions, reason] of [
+    [[{ type: 'unknown', path: 'a' }], 'actions[0].type must be one of create_file, create_directory, delete_file, delete_directory, rename'],
+    [[{ type: 'create_file' }], "missing required 'actions[0].path'"],
+    [[{ type: 'create_file', path: 'a' }, 42], "expected 'actions[1]' to be object, got number"],
+]) {
+    test(`rejects invalid structure arguments: ${reason}`, async () => {
+        assert.equal(await runCall({ actions }, [], 'modify_project_structure'),
+            `Error: invalid arguments for modify_project_structure: ${reason}`);
+        assert.equal(write.mock.callCount(), 0);
+    });
+}
+
+test('executes a valid nested structure call', async () => {
+    const args = { actions: [{ type: 'create_file', path: 'a', content: 'hello' }] };
+    assert.equal(await runCall(args, [textReply('{}')], 'modify_project_structure'), 'written');
+    assert.equal(write.mock.callCount(), 1);
+});
 
 test('returns one tool error for malformed JSON and continues the session', async () => {
     write.mock.resetCalls();

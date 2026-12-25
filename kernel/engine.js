@@ -12,21 +12,31 @@ export function needsRag(prompt, modes, legacyKernelCalls = false) {
     return modes.includes('dga') && (legacyKernelCalls || RAG_KEYWORDS.test(prompt));
 }
 
-function argumentError(args, schema) {
+function argumentError(value, schema, path = '') {
     if (!schema) return;
-    if (args === null || typeof args !== 'object' || Array.isArray(args)) {
-        return 'expected an object';
+    const actual = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+    const type = path ? schema.type : 'object';
+    if (['string', 'number', 'boolean', 'array', 'object'].includes(type) && actual !== type) {
+        return path ? `expected '${path}' to be ${type}, got ${actual}` : 'expected an object';
     }
+    if (schema.enum && !schema.enum.includes(value)) {
+        return `${path} must be one of ${schema.enum.join(', ')}`;
+    }
+    if (actual === 'array' && schema.items) {
+        for (const [index, item] of value.entries()) {
+            const error = argumentError(item, schema.items, `${path}[${index}]`);
+            if (error) return error;
+        }
+    }
+    if (actual !== 'object') return;
+    const prefix = path ? `${path}.` : '';
     for (const key of schema.required ?? []) {
-        if (!Object.hasOwn(args, key)) return `missing required '${key}'`;
+        if (!Object.hasOwn(value, key)) return `missing required '${prefix}${key}'`;
     }
     for (const [key, property] of Object.entries(schema.properties ?? {})) {
-        if (!Object.hasOwn(args, key)) continue;
-        const type = property?.type;
-        if (!['string', 'number', 'boolean', 'array', 'object'].includes(type)) continue;
-        const value = args[key];
-        const actual = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
-        if (actual !== type) return `expected '${key}' to be ${type}, got ${actual}`;
+        if (!Object.hasOwn(value, key)) continue;
+        const error = argumentError(value[key], property, prefix + key);
+        if (error) return error;
     }
 }
 
