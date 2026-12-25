@@ -24,7 +24,7 @@ class MockGroq {
 mock.module('groq-sdk', { exports: { default: MockGroq } });
 const {
   pruneContext, rl, markModelFailed, isCoolingDown, FAILED_MODEL_COOLDOWN_MS,
-  createChatCompletionWithFallback, model_list,
+  AllModelsFailedError, createChatCompletionWithFallback, model_list,
   beginTask, endTask, setModelChangeListener,
 } = await import('../services/aiClient.js');
 after(() => rl.close());
@@ -91,6 +91,18 @@ test('only a change between successful answers in the same task warns', async t 
     [warning, 'groq:a', 'groq:b'],
     ['Model changed from groq:b to groq:a', 'groq:b', 'groq:a'],
   ]);
+});
+
+test('exhaustion reports the last model and status without the configured key', async () => {
+  create.mock.mockImplementation(async () => {
+    throw Object.assign(new Error('quota exceeded for mock'), { status: 429 });
+  });
+  await assert.rejects(createChatCompletionWithFallback({ messages }), error => {
+    assert.ok(error instanceof AllModelsFailedError);
+    assert.equal(error.message,
+      `All models failed. Last error: 429 quota exceeded for [redacted] (groq:${model_list.at(-1)})`);
+    return true;
+  });
 });
 
 test('pruneContext returns the same array below and at the limit', () => {

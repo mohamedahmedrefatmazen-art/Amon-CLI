@@ -1,5 +1,5 @@
 import { getTools, getToolDefinitions } from './registry.js';
-import { createChatCompletionWithFallback } from '../services/aiClient.js';
+import { AllModelsFailedError, beginTask, createChatCompletionWithFallback, endTask } from '../services/aiClient.js';
 import { SYSTEM_INSTRUCTION } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
 import { MemoryManager } from './memory.js';
@@ -104,6 +104,19 @@ export class AmonKernel {
     }
 
     async run(userPrompt) {
+        beginTask();
+        try {
+            return await this.#runTask(userPrompt);
+        } catch (error) {
+            if (!(error instanceof AllModelsFailedError)) throw error;
+            await saveSession(this.messages, getCurrentProjectPath());
+            return 'Error: ' + error.message;
+        } finally {
+            endTask();
+        }
+    }
+
+    async #runTask(userPrompt) {
         this.#initialization ??= this.initializeMessages();
         await this.#initialization;
         const { maxSteps } = this;
@@ -117,12 +130,13 @@ export class AmonKernel {
         } else {
             this.activeModes = this.configuredModes;
         }
+        const warnings = [];
         const actions = [];
         const finish = async content => {
             if (actions.length) {
                 await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`);
             }
-            return content;
+            return warnings.length ? [...warnings, content].join('\n') : content;
         };
 
         let systemPrompt = await this.getSystemPrompt();
@@ -147,6 +161,7 @@ export class AmonKernel {
                 tools: tools,
             });
 
+            if (response?._amonModelWarning) warnings.push('Warning: ' + response._amonModelWarning);
             if (!response || !response.choices || response.choices.length === 0) {
                 return finish("The AI returned an empty response. Please try again.");
             }

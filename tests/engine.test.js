@@ -11,8 +11,11 @@ mock.module('../services/config-service.js', { namedExports: { getConfig } });
 const saveSession = mock.fn();
 const loadSession = mock.fn(async () => []);
 const write = mock.fn(() => 'written');
+class AllModelsFailedError extends Error {}
+const beginTask = mock.fn();
+const endTask = mock.fn();
 mock.module('../services/aiClient.js', {
-    namedExports: { createChatCompletionWithFallback: request => provider(request) },
+    namedExports: { AllModelsFailedError, beginTask, endTask, createChatCompletionWithFallback: request => provider(request) },
 });
 mock.module('../kernel/registry.js', {
     namedExports: {
@@ -32,6 +35,30 @@ mock.module('../kernel/memory.js', {
     } },
 });
 const { AmonKernel } = await import('../kernel/engine.js');
+
+test('reports model exhaustion and saves a complete tool exchange', async () => {
+    const first = createMockProvider([toolCallReply('external', {}, 'abc')]);
+    provider = async request => {
+        if (!first.calls.length) return first(request);
+        throw new AllModelsFailedError('All models failed. Last error: 429 quota exceeded');
+    };
+    for (const fn of [beginTask, endTask, saveSession]) fn.mock.resetCalls();
+    assert.match(await new AmonKernel().run('Try'), /^Error: .*429 quota exceeded/);
+    for (const fn of [beginTask, endTask, saveSession]) assert.equal(fn.mock.callCount(), 1);
+    const [messages] = saveSession.mock.calls[0].arguments;
+    assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'tool']);
+    assert.equal(messages.at(-1).tool_call_id, messages.at(-2).tool_calls[0].id);
+});
+
+test('carries a model warning from a tool step into the final answer', async () => {
+    provider = createMockProvider([
+        { ...toolCallReply('external', {}), _amonModelWarning: 'Model changed' },
+        textReply('Done'), textReply('{}'),
+    ]);
+    const kernel = new AmonKernel();
+    assert.equal(await kernel.run('Try'), 'Warning: Model changed\nDone');
+    assert.equal(kernel.messages.at(-1).content, 'Done');
+});
 
 test('restores saved history only on the first run', async () => {
     loadSession.mock.resetCalls();
