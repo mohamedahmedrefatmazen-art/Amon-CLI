@@ -150,12 +150,30 @@ async function resolveInsideProject(input) {
 }
 
 // handle a new ui shape uing ink instead of static consoles
-export async function writeFileContentToDisk({ filePath, code }) {
+export async function writeFileContentToDisk(args) {
+  const { filePath, code } = args ?? {};
+  if (typeof filePath !== 'string' || !filePath.trim()) return 'Error: filePath must be a non-empty string.';
+  if (typeof code !== 'string') return 'Error: code must be a string.';
   const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
   if (error) return error;
-  await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
-  await fs.writeFile(fullFilePath, code ?? "", "utf-8");
-  return `Successfully wrote ${filePath}.`;
+  try {
+    await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+    await fs.writeFile(fullFilePath, code, "utf-8");
+    const expected = Buffer.byteLength(code);
+    const { size } = await verifyCreated(fullFilePath, 'file');
+    if (size !== expected) return `Error: expected ${expected} bytes in ${filePath}, found ${size}.`;
+    return `Successfully wrote ${filePath} (${size} bytes).`;
+  } catch (error) {
+    return `Error: could not write or verify ${filePath}: ${error.message}`;
+  }
+}
+
+async function verifyCreated(target, kind) {
+  const stats = await fs.stat(target);
+  if (!(kind === 'file' ? stats.isFile() : stats.isDirectory())) {
+    throw new Error(`Expected a ${kind} at ${target}`);
+  }
+  return stats;
 }
 // manage files
 export async function listFiles({ directory }) {
@@ -330,10 +348,12 @@ export async function modifyProjectStructure({ actions }) {
         case 'create_file':
           await fs.mkdir(path.dirname(fullPath), { recursive: true });
           await fs.writeFile(fullPath, action.content || '', 'utf-8');
+          await verifyCreated(fullPath, 'file');
           results.push(`Created file: ${action.path}`);
           break;
         case 'create_directory':
           await fs.mkdir(fullPath, { recursive: true });
+          await verifyCreated(fullPath, 'directory');
           results.push(`Created directory: ${action.path}`);
           break;
         case 'delete_file':
@@ -374,20 +394,31 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
   }
 
   console.log(`\n Creating skeleton at ${projectPath}`);
-  await fs.mkdir(projectPath, { recursive: true });
-
-  for (const dir of directories) {
-    await fs.mkdir(path.join(projectPath, dir), { recursive: true });
-    console.log(`Created Directory: ${dir}`);
+  const errors = [];
+  for (const dir of ['', ...directories]) {
+    const target = path.join(projectPath, dir);
+    try {
+      await fs.mkdir(target, { recursive: true });
+      await verifyCreated(target, 'directory');
+      if (dir) console.log(`Created Directory: ${dir}`);
+    } catch (error) {
+      errors.push(`Error creating directory ${target}: ${error.message}`);
+      if (!dir) return errors.join('\n');
+    }
   }
 
   for (const file of files) {
     const fullFilePath = path.join(projectPath, file);
-    await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
-    // Empty placeholder for now — write_file_content fills these in next.
-    await fs.writeFile(fullFilePath, "", "utf-8");
-    console.log(`Created Empty File: ${file}`);
+    try {
+      await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+      await fs.writeFile(fullFilePath, "", "utf-8");
+      await verifyCreated(fullFilePath, 'file');
+      console.log(`Created Empty File: ${file}`);
+    } catch (error) {
+      errors.push(`Error creating file ${file}: ${error.message}`);
+    }
   }
+  if (errors.length) return errors.join('\n');
 
   // Remember the root so write_file_content can find it later.
   currentProjectPath = projectPath;

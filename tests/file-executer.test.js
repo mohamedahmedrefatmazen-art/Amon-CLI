@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { existsSync, mkdirSync } from 'node:fs';
 import { readFile as readFromDisk, symlink, writeFile } from 'node:fs/promises';
 import { after, before, mock, test } from 'node:test';
@@ -8,15 +9,17 @@ import { makeTempDir, removeTempDir } from './helpers/tmp.js';
 const originalCwd = process.cwd();
 const tempDir = makeTempDir();
 const project = path.join(tempDir, 'project');
+const approval = { requestApproval: () => assert.fail('Unexpected approval request') };
+let createProjectSkeleton;
 let readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure;
 
 before(async () => {
   mkdirSync(project);
   process.chdir(project);
   mock.module('../services/approvalGate.js', {
-    exports: { requestApproval: () => assert.fail('Unexpected approval request') },
+    exports: { requestApproval: (...args) => approval.requestApproval(...args) },
   });
-  ({ readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure }
+  ({ readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure, createProjectSkeleton }
     = await import('../services/file-executer.js'));
 });
 
@@ -28,9 +31,9 @@ after(() => {
 
 test('writeFileContentToDisk creates missing parents and writes the exact content', async () => {
   const filePath = 'nested/folder/message.txt';
-  const code = 'Hello, world!\nSecond line\n';
+  const code = 'Hello, 🌍!\nSecond line\n';
   const result = await writeFileContentToDisk({ filePath, code });
-  assert.equal(result, `Successfully wrote ${filePath}.`);
+  assert.equal(result, `Successfully wrote ${filePath} (${Buffer.byteLength(code)} bytes).`);
   assert.equal(await readFromDisk(filePath, 'utf8'), code);
 });
 
@@ -98,4 +101,53 @@ test('rejects a whole batch before approval if a rename escapes', async () => {
   assert.equal(result, 'Error: path "../escaped.txt" is outside the project folder.');
   assert.equal(existsSync('first.txt'), false);
 });
-test.todo('returns an error when filePath or code is missing');
+
+test('returns an error when filePath or code is missing or invalid without writing', async () => {
+  const filePath = 'invalid/new.txt';
+  const before = await fs.readdir(project);
+  for (const args of [undefined, { code: 'x' }, { filePath: '', code: 'x' },
+    { filePath: 42, code: 'x' }, { filePath }, { filePath, code: null }, { filePath, code: 42 }]) {
+    assert.match(await writeFileContentToDisk(args), /^Error:/);
+  }
+  assert.deepEqual(await fs.readdir(project), before);
+  assert.equal(existsSync(filePath), false);
+});
+
+test('rejects a size mismatch and a failed stat', async t => {
+  const args = { filePath: 'verify.txt', code: 'abc' };
+  const stat = t.mock.method(fs, 'stat', async () => ({ isFile: () => true, size: 1 }));
+  assert.match(await writeFileContentToDisk(args), /^Error: expected 3 bytes .*found 1/);
+  stat.mock.mockImplementation(async () => { throw new Error('stat failed'); });
+  assert.match(await writeFileContentToDisk(args), /^Error:.*stat failed/);
+});
+
+test('modifyProjectStructure creates approved directories and files on disk', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  const result = await modifyProjectStructure({ actions: [
+    { type: 'create_directory', path: 'approved' },
+    { type: 'create_file', path: 'approved/test.txt', content: 'hello' },
+  ] });
+  assert.equal(result, 'Created directory: approved\nCreated file: approved/test.txt');
+  assert.ok((await fs.stat('approved')).isDirectory());
+  assert.equal(await readFromDisk('approved/test.txt', 'utf8'), 'hello');
+});
+
+test('structure tools report missing files after a silent write failure', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  t.mock.method(fs, 'writeFile', async () => {});
+  assert.match(await modifyProjectStructure({ actions: [{ type: 'create_file', path: 'lost.txt' }] }),
+    /^Error performing create_file on lost\.txt/);
+  const result = await createProjectSkeleton({ projectName: 'partial', files: ['one', 'two'] }, project);
+  assert.match(result, /^Error creating file one/);
+  assert.match(result, /Error creating file two/);
+});
+
+test('createProjectSkeleton creates approved folders and placeholders on disk', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  const result = await createProjectSkeleton({
+    projectName: 'app', directories: ['assets/icons'], files: ['src/main.js'],
+  }, project);
+  assert.match(result, /^Skeleton created/);
+  assert.ok((await fs.stat('app/assets/icons')).isDirectory());
+  assert.equal(await readFromDisk('app/src/main.js', 'utf8'), '');
+});
