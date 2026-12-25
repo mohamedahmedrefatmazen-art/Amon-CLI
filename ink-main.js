@@ -1,12 +1,11 @@
 import React, { useState, useRef, useMemo, useEffect } from "react";
 import { setApprovalHandler } from "./services/approvalGate.js";
-import { render, Box, Text, useInput, Static } from "ink";
+import { render, Box, Text, useApp, useInput, Static } from "ink";
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import { getActiveMentionQuery, listMathcingEntries } from "./services/mentionAutocomplete.js";
 import { PROJECT_ROOT } from "./config.js";
 import { buildMessageWithFileContext } from "./services/extractFiles.js";
-import { getBlueprintPrompt } from "./ai/prompts.js";
 import { getCurrentProjectPath, saveSession } from "./services/file-executer.js";
 import { handleClearCommand } from "./services/clearToken.js";
 import { getAvailableModels } from "./services/modelSelector.js";
@@ -23,7 +22,17 @@ export function canSubmit(isThinking, pendingAction) {
   return !isThinking && !pendingAction;
 }
 
+export function isExitCommand(text) {
+  return /^(exit|quit)$/i.test(text.trim());
+}
+
+export async function runTurn(kernel, text, signal) {
+  const content = await buildMessageWithFileContext(text);
+  return kernel.run(content, { signal });
+}
+
 function App({ initialMessages }) {
+  const { exit } = useApp();
   const [messages] = useState(initialMessages);
   // Instantiate the kernel
   const kernel = useMemo(() => {
@@ -35,7 +44,7 @@ function App({ initialMessages }) {
   const [finalizedHistory, setFinalizedHistory] = useState([
     { role: "Amon", text: `I'm Amon, your coding agent. Type @ to reference a file, or just tell me what you'd like to build, also note during working on this project you can save your work and load it again.` },
     { role: "Amon", text: `please note your API's will be deleted Automatically every 30 days for your securities.` },
-    { role: "Amon", text: `Type Ctrl+C anytime to interrupt me, or 'exit' to quit.` },
+    { role: "Amon", text: `Press Esc to stop me, or type 'exit' to quit.` },
   ]);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState([]);
@@ -44,7 +53,6 @@ function App({ initialMessages }) {
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(getAvailableModels());
   const [selectedModel, setSelectedModel] = useState(getConfig().selectedModel || 'default');
-  const isFirstTurn = useRef(initialMessages.length <= 1);
   const requestId = useRef(0);
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -188,6 +196,16 @@ function App({ initialMessages }) {
     setInput("");
     setSuggestions([]);
     if (!userText) return;
+    if (isExitCommand(userText)) {
+      running.current = true;
+      try {
+        await saveSession(kernel.messages, getCurrentProjectPath());
+      } catch (error) {
+        console.warn("Failed to save session:", error.message);
+      }
+      exit();
+      return;
+    }
     
     // Safeguard against self-modification requests
     const brainKeywords = ['your brain', 'modify yourself', 'change your code', 'self-modify', 'show your code'];
@@ -234,11 +252,7 @@ function App({ initialMessages }) {
     running.current = true;
     setIsThinking(true);
     try {
-      const signal = ai.getAbortSignal();
-      const extractedContent = await buildMessageWithFileContext(userText);
-      const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
-      isFirstTurn.current = false;
-      const answer = await kernel.run(content, { signal });
+      const answer = await runTurn(kernel, userText, ai.getAbortSignal());
       setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
     } finally {
       running.current = false;
@@ -302,5 +316,6 @@ function App({ initialMessages }) {
 }
 
 export function launchInkUI(initialMessages) {
-  render(e(App, { initialMessages }));
+  const app = render(e(App, { initialMessages }));
+  app.waitUntilExit().then(() => process.exit(0));
 }
