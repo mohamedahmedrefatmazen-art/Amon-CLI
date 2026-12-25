@@ -69,11 +69,11 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 
 | # | Change | File | Why | Test |
 | --- | --- | --- | --- | --- |
-| 1.1 | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"`, and fix `getToolDefinitions`, which crashes because `TOOL_DEFINITIONS_BY_NAME` is never defined | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one. The Phase 0 test that expects the `ReferenceError` is replaced by one that expects real definitions |
+| 1.1 ✅ | Wire the tools to the real schemas in `ai/schemas.js` instead of `"Executes X"`, and fix `getToolDefinitions`, which crashes because `TOOL_DEFINITIONS_BY_NAME` is never defined | `kernel/engine.js` and `kernel/registry.js` | The model currently doesn’t know what arguments a tool takes, so it calls tools empty | Every tool in `getTools` has a schema with `required`; the test fails if any tool is missing one. The Phase 0 test that expects the `ReferenceError` is replaced by one that expects real definitions |
 | 1.2 | Validate arguments before execution (zod is already installed) | `kernel/engine.js` | A tool called without `filePath` must return a clear error to the model, not “Successfully wrote undefined” | Calling `write_file_content` without `code` returns an error |
 | 1.3 | Wrap `JSON.parse` in try, and return the error to the model as the tool result | `kernel/engine.js` | Malformed arguments currently crash the whole session | Mock returns broken JSON, and the session continues |
 | 1.4 | Maximum loop limit (25 steps, configurable) | `kernel/engine.js` | `while (true)` can keep spending tokens forever | Mock keeps requesting a tool; the loop stops at the limit with a clear message |
-| 1.5 | Path guard: every read and write must stay inside the project folder | `services/file-executer.js` | `../../` can currently write anywhere on the machine | Writing to `../outside.txt` is refused |
+| 1.5 ✅ | Path guard: every read and write must stay inside the project folder | `services/file-executer.js` | `../../` can currently write anywhere on the machine | Writing to `../outside.txt` is refused |
 | 1.6 | Verify results after execution: after a write, read the file back and return its size; after creating a folder, confirm it exists | `services/file-executer.js` | So success is real | The test confirms the file actually exists on disk |
 | 1.7 | Move approval from inquirer to Ink, cover file writes too, not only commands, and disable the chat input while the agent is working or waiting for approval | `services/approvalGate.js` and `ink-main.js` | Both read the keyboard at the same time, and writes currently need no approval. Confirmed in Phase 0: the approval key `1` is also sent as a chat message, lands between a tool call and its result, and makes Gemini reject the turn with HTTP 400. This is the main reason scenarios 2, 4 and 5 fail | Refusal scenario in `SMOKE-TESTS.md`; a test confirms no user message can be added between a tool call and its result |
 | 1.8 | Remove intent detection and the memory update after every file, both behind a feature flag | `kernel/engine.js` | They double cost and time. Memory updates once at the end of the task | Fewer calls per task, and the old behavior returns when the flag is on |
@@ -89,10 +89,10 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 
 **Phase 0 todo tests that Phase 1 must turn into passing tests:**
 
-- [ ] Path escaping the project folder is refused (1.5)
+- [x] ✅ Path escaping the project folder is refused (1.5)
 - [ ] A missing `filePath` or `code` returns an error (1.2)
-- [ ] `pruneContext` never separates a tool call from its result (1.10)
-- [ ] Every tool has a real JSON schema with `required` (1.1)
+- [x] ✅ `pruneContext` never separates a tool call from its result (1.10)
+- [x] ✅ Every tool has a real JSON schema with `required` (1.1)
 
 The phase is done when all 4 todo tests above pass, smoke scenarios 2 (HTML), 3 (empty folder), 5 (refuse and accept a command) and 8 (stop) pass, scenario 4 either passes or shows a clear error that reaches the user, and the rest of the 8 keep working.
 
