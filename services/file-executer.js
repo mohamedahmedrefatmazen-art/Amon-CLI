@@ -74,6 +74,13 @@ export async function buildProjectFromBlueprint(blueprint, outputRootDir = proce
         if (placeholder && error.code === 'EEXIST') continue;
         throw error;
       }
+      try {
+        const expected = Buffer.byteLength(content);
+        const { size } = await verifyCreated(target, 'file');
+        if (size !== expected) return `Error: expected ${expected} bytes in ${target}, found ${size}.`;
+      } catch (error) {
+        return `Error: could not verify ${target}: ${error.message}`;
+      }
       console.log(`Written File: ${path.relative(projectPath, target)}`);
     }
   }
@@ -122,7 +129,7 @@ export const buildProjectTool = tool(
 );
 let currentProjectPath = process.cwd();
 
-async function resolveInsideProject(input, root = currentProjectPath, base = root) {
+export async function resolveInsideProject(input, root = currentProjectPath, base = root) {
   const resolved = path.resolve(base, input);
   // path.relative uses case-insensitive comparisons on Windows and returns
   // an absolute path when the destination is on another drive.
@@ -339,22 +346,30 @@ export async function archiveCurrentSession() {
     }
 } 
 export async function modifyProjectStructure({ actions }) {
-  const validated = [];
-  for (const action of actions) {
+  async function resolveAction(action) {
     const source = await resolveInsideProject(action.path);
-    if (source.error) return source.error;
+    if (source.error) return source;
     const destination = action.type === 'rename' ? await resolveInsideProject(action.newPath) : null;
-    if (destination?.error) return destination.error;
-    validated.push({ action, fullPath: source.resolved, newFullPath: destination?.resolved });
+    if (destination?.error) return destination;
+    return { fullPath: source.resolved, newFullPath: destination?.resolved };
+  }
+
+  for (const action of actions) {
+    const { error } = await resolveAction(action);
+    if (error) return error;
   }
 
   const results = [];
-  for (const { action, fullPath, newFullPath } of validated) {
-    const approved = await requestApproval(`Modify project: ${action.type} on ${action.path}`);
+  for (const action of actions) {
+    const approved = await requestApproval(action.type === 'rename'
+      ? `Rename ${action.path} -> ${action.newPath}`
+      : `Modify project: ${action.type} on ${action.path}`);
     if (!approved) {
-        results.push(`Action refused by user: ${action.type} on ${action.path}`);
-        continue;
+      return [`Action refused by user: ${action.type} ${action.path}`, ...results].join('\n');
     }
+    // A prior rename can move a junction into a previously safe path.
+    const { fullPath, newFullPath, error } = await resolveAction(action);
+    if (error) return error;
     try {
       switch (action.type) {
         case 'create_file':

@@ -147,6 +147,51 @@ test('modifyProjectStructure creates approved directories and files on disk', as
   assert.equal(await readFromDisk('approved/test.txt', 'utf8'), 'hello');
 });
 
+test('a refusal leads the batch result and stops further prompts and writes', async t => {
+  const prompt = t.mock.method(approval, 'requestApproval', () => true);
+  prompt.mock.mockImplementationOnce(() => false, 1);
+  const result = await modifyProjectStructure({ actions: [
+    { type: 'create_file', path: 'done.txt', content: 'ok' },
+    { type: 'rename', path: 'done.txt', newPath: 'declined.txt' },
+    { type: 'create_file', path: 'later.txt' },
+  ] });
+  assert.equal(result, 'Action refused by user: rename done.txt\nCreated file: done.txt');
+  assert.equal(prompt.mock.callCount(), 2);
+  assert.equal(prompt.mock.calls[1].arguments[0], 'Rename done.txt -> declined.txt');
+  assert.equal(await readFromDisk('done.txt', 'utf8'), 'ok');
+  assert.equal(existsSync('declined.txt'), false);
+  assert.equal(existsSync('later.txt'), false);
+});
+
+test('a renamed junction cannot redirect a later batch write', async t => {
+  mkdirSync('source');
+  try {
+    await symlink(tempDir, 'source/link', process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (['EPERM', 'EACCES'].includes(error.code)) return t.skip(`Cannot create junction: ${error.message}`);
+    throw error;
+  }
+  t.mock.method(approval, 'requestApproval', () => true);
+  const result = await modifyProjectStructure({ actions: [
+    { type: 'rename', path: 'source', newPath: 'moved' },
+    { type: 'create_file', path: 'moved/link/leak.txt' },
+    { type: 'create_file', path: 'after-error.txt' },
+  ] });
+  assert.equal(result, 'Error: path "moved/link/leak.txt" is outside the project folder.');
+  assert.ok(existsSync('moved/link'));
+  assert.equal(existsSync(path.join(tempDir, 'leak.txt')), false);
+  assert.equal(existsSync('after-error.txt'), false);
+});
+
+test('blueprints report truncated and missing writes', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  const write = t.mock.method(fs, 'writeFile', target => writeFile(target, 'x'));
+  const files = [{ path: 'message', content: 'é' }];
+  assert.match(await buildBlueprint({ projectName: 'short', files }), /^Error: expected 2 bytes .*found 1/);
+  write.mock.mockImplementation(async () => {});
+  assert.match(await buildBlueprint({ projectName: 'missing', files }), /^Error: could not verify .*message/);
+});
+
 test('structure tools report missing files after a silent write failure', async t => {
   t.mock.method(approval, 'requestApproval', () => true);
   t.mock.method(fs, 'writeFile', async () => {});
