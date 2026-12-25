@@ -2,8 +2,7 @@ import chalk from 'chalk';
 import { createChatCompletionWithFallback } from './aiClient.js';
 import { extractUserStoriesTool } from '../ai/schemas.js';
 import { readRequirementsFile } from '../helper/readRequirementsFile.js';
-import path from 'node:path';
-import { PROJECT_ROOT } from '../config.js';
+import { resolveInsideProject } from './file-executer.js';
 async function getFlagValue(flagName){
     const index = process.argv.indexOf(flagName);
     if(index === -1){
@@ -18,8 +17,12 @@ export async function loadPRDFromArgs(){
         return null;
     }
     try {
-        const prdContent = await readRequirementsFile(prdPath);
-        return prdContent;
+        const { resolved, error } = await resolveInsideProject(prdPath);
+        if (error) {
+            console.log(chalk.red(error));
+            return null;
+        }
+        return await readRequirementsFile(resolved);
     } catch (error) {
         console.log(chalk.red(`Error loading PRD file`));
         return null;
@@ -64,8 +67,9 @@ export async function extractUserStories(prdContent){
     return stories;
 }
 export async function extractStoriesFromFile({ filePath }) {
-    const fullPath = path.resolve(PROJECT_ROOT, filePath);
-    const content = await readRequirementsFile(fullPath);
+    const { resolved, error } = await resolveInsideProject(filePath);
+    if (error) return error;
+    const content = await readRequirementsFile(resolved);
 
     if (!content) {
         return `Error: could not read file "${filePath}".`;

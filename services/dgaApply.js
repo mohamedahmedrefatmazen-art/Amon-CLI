@@ -78,9 +78,9 @@ export async function applyDgaStandard() {
     const tokensAvailable = !tokensContent.startsWith('Error:');
 
     const allFilesRaw = await readFolder({ folderPath: './' });
-    const targetFiles = typeof allFilesRaw === 'string'
-        ? allFilesRaw.split('\n').filter((f) => f.endsWith('.html'))
-        : [];
+    if (typeof allFilesRaw === 'string' && allFilesRaw.startsWith('Error:')) return allFilesRaw;
+    const files = Array.isArray(allFilesRaw) ? allFilesRaw : allFilesRaw.split('\n');
+    const targetFiles = files.filter((f) => f.endsWith('.html'));
 
     if (targetFiles.length === 0) {
         return 'No .html files found in the project root to check against the DGA standard.';
@@ -91,6 +91,7 @@ export async function applyDgaStandard() {
     for (const file of targetFiles) {
         console.log(chalk.blue(`Analyzing ${file}...`));
         let fileContent = await readFile({ filePath: file });
+        if (fileContent.startsWith('Error:')) return fileContent;
         const fragments = extractTaggedFragments(fileContent);
         let fileWasModified = false;
 
@@ -127,12 +128,13 @@ export async function applyDgaStandard() {
                     report.push({ file, tag, discrepancies: analysis.discrepancies });
                 }
             } catch (error) {
-                console.log(chalk.red(`Failed to analyze a <${tag}> in ${file}: ${error.message}`));
+                return `Error: failed to analyze <${tag}> in ${file}: ${error.message ?? error}`;
             }
         }
 
         if (fileWasModified) {
-            await writeFileContentToDisk({ filePath: file, code: fileContent });
+            const result = await writeFileContentToDisk({ filePath: file, code: fileContent });
+            if (result.startsWith('Action refused by user') || result.startsWith('Error:')) return result;
             console.log(chalk.green(`  Updated ${file} to match DGA standard.`));
         }
     }

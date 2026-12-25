@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises';
 import chalk from 'chalk';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { PROJECT_ROOT } from '../config.js';
+import { resolveInsideProject } from './file-executer.js';
 function extractFileMentions(input) {
     const pattern = /@(\S+)/g;
     const matchs = [...input.matchAll(pattern)];
@@ -16,12 +14,15 @@ export async function buildMessageWithFileContext(userInput) {
     const mentions = extractFileMentions(userInput);
     let augmented = userInput;
 
-    // const __dirname = path.dirname(fileURLToPath(import.meta.url));
     for (const mention of mentions) {
         const pattern = new RegExp(escapeRegExp(`@${mention}`), 'g');
-        const absPath = path.resolve(PROJECT_ROOT, mention);
         try {
-            const content = await fs.readFile(absPath, 'utf-8');
+            const { resolved, error } = await resolveInsideProject(mention);
+            if (error) {
+                augmented = augmented.replace(pattern, () => `[${error}]`);
+                continue;
+            }
+            const content = await fs.readFile(resolved, 'utf-8');
             augmented = augmented.replace(pattern, `\n--- FILE: ${mention} ---\n${content}\n--- END OF FILE: ${mention} ---\n`);
         } catch (error) {
             console.log(chalk.yellow(`Warning: could not read ${mention}: ${error.message}`));
