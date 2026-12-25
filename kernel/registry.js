@@ -1,3 +1,4 @@
+import * as schemas from '../ai/schemas.js';
 import { createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, readFile, readFolder, modifyProjectStructure } from '../services/file-executer.js';
 import { executeCommand } from '../services/commandExecutor.js';
 import { readFigmaDesign } from '../services/figmaClient.js';
@@ -12,6 +13,10 @@ import { proposePlan } from '../helper/planTools.js';
 import { getConfig } from '../services/config-service.js';
 import { connectToMcpServer } from '../services/mcpClient.js';
 import chalk from 'chalk';
+
+const TOOL_DEFINITIONS_BY_NAME = new Map(
+    Object.values(schemas).flat().map(definition => [definition.function.name, definition])
+);
 
 // MCP Integration
 let mcpCallTools = null;
@@ -92,30 +97,16 @@ export function getTools(modes = ['core', 'project', 'figma', 'dga', 'planning',
 }
 
 export function getToolDefinitions(modes = ['core', 'project', 'figma', 'dga', 'planning', 'misc']) {
-    const toolsMap = getTools(modes);
-    const definitions = [];
-
-    for (const toolName of Object.keys(toolsMap)) {
-        if (TOOL_DEFINITIONS_BY_NAME[toolName]) {
-            definitions.push(TOOL_DEFINITIONS_BY_NAME[toolName]);
-        } else {
-            // Check if it's an MCP tool
-            const mcpDef = mcpToolDefinitions.find(d => d.function?.name === toolName);
-            if (mcpDef) {
-                definitions.push(mcpDef);
-            } else {
-                // Fallback default
-                definitions.push({
-                    type: 'function',
-                    function: {
-                        name: toolName,
-                        description: `Executes ${toolName}.`,
-                        parameters: { type: 'object', properties: {} }
-                    }
-                });
-            }
+    const definitions = new Map(TOOL_DEFINITIONS_BY_NAME);
+    if (modes.includes('core') && mcpCallTools) {
+        for (const definition of mcpToolDefinitions) {
+            definitions.set(definition.function.name, definition);
         }
     }
 
-    return definitions;
+    return Object.keys(getTools(modes)).map(name => {
+        const definition = definitions.get(name);
+        if (!definition) throw new Error(`Missing tool schema for ${name}`);
+        return definition;
+    });
 }

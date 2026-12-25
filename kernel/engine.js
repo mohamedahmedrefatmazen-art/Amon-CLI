@@ -1,4 +1,4 @@
-import { getTools } from './registry.js';
+import { getTools, getToolDefinitions } from './registry.js';
 import { createChatCompletionWithFallback } from '../services/aiClient.js';
 import { SYSTEM_INSTRUCTION } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
@@ -91,14 +91,7 @@ export class AmonKernel {
         while (true) {
             const toolsMap = getTools(this.activeModes);
 
-            const tools = Object.entries(toolsMap).map(([name]) => ({
-                type: 'function',
-                function: {
-                    name,
-                    description: `Executes ${name}.`,
-                    parameters: { type: "object", properties: {} }
-                }
-            }));
+            const tools = getToolDefinitions(this.activeModes);
 
             const response = await createChatCompletionWithFallback({
                 messages: this.messages,
