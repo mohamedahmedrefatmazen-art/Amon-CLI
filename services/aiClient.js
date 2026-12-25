@@ -42,12 +42,10 @@ export const claude_model_list = [
     'claude-opus-4-8',
 ];
 export const gemini_model_list = [
-    'gemini-3-flash-preview',
-    'gemma-4-31b-it',
-    'gemini-3.5-flash',
     'gemini-3.1-flash-lite',
-    'gemma-4-26b-a4b-it',
-    'gemini-3.6-flash'
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3-flash-preview'
 ];
 export const deepseek_model_list = [
     'deepseek-v4-flash',

@@ -7,6 +7,7 @@
     "amon": "./server.js"
   },
   "scripts": {
+    "check-models": "node scripts/check-models.js",
     "test": "node --test --experimental-test-module-mocks \"tests/**/*.test.js\""
   },
   "keywords": [],
