@@ -94,7 +94,7 @@ Branch: `feature/core-fixes`. This is the most important phase, because it fixes
 - [x] ✅ `pruneContext` never separates a tool call from its result (1.10)
 - [x] ✅ Every tool has a real JSON schema with `required` (1.1)
 
-The phase is done when all 4 todo tests above pass, smoke scenarios 2 (HTML), 3 (empty folder), 5 (refuse and accept a command) and 8 (stop) pass, scenario 4 either passes or shows a clear error that reaches the user, and the rest of the 8 keep working.
+The phase is done when all 4 todo tests above pass, smoke scenarios 2 (HTML), 3 (empty folder), 5 (refuse and accept a command) and 8 (stop) pass, scenario 4 either passes or shows a clear error that reaches the user, and the rest of the 8 keep working. ✅ Met: all 8 pass (3 and 4 after fixes J1, J2, J3, re-run in 0be407a).
 
 ## Phase 2: Tools
 
@@ -112,6 +112,8 @@ Branch: `feature/tools`. These are the tools Amon needs to work on real, existin
 
 Also in this phase:
 
+- [ ] **Refresh the model lists for every provider** (`services/aiClient.js`: Groq, OpenRouter, Claude, Gemini, DeepSeek, Kimi, and `services/modelSelector.js`). Remove models the provider has deleted or retired, and add the current models. Check each one against the provider's live model list API, not from memory. Found in the Phase 1 smoke runs: every request first walks through dead or failing models (all Groq models, OpenRouter, Claude, then `gemini-3-flash-preview` and `gemma-4-31b-it`) before one answers, so Amon prints "Groq exhausted…" and is very slow. Done when a script lists each configured model as alive or gone, the lists contain only alive models, and a simple prompt gets its first answer from the first tier that has a key.
+- [ ] **Fail fast on dead models**: give each model call a short timeout, and skip a model for the rest of the session (not only 3 minutes) when it returns "model not found / decommissioned" (404 or 400) or an invalid key (401). Report a missing or invalid key once at startup instead of on every request.
 - [ ] `modify_file` becomes `edit_file`, and any full rewrite of an existing file requires explicit approval.
 - [ ] Split the system prompt into a short base part plus one part per mode (DGA and planning). DGA rules are not repeated in the base prompt.
 - [ ] Remove the “expert with no limits” line and the model introduction line from the prompt.
