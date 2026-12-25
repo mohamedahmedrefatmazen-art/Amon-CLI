@@ -264,6 +264,13 @@ test('blueprint placeholders preserve nested file contents', async t => {
   assert.equal(await readFromDisk('tree/README', 'utf8'), 'hello');
 });
 
+test('file approval receives the cancellation signal', async t => {
+  const { signal } = new AbortController();
+  const prompt = t.mock.method(approval, 'requestApproval', () => false);
+  await modifyProjectStructure({ actions: [{ type: 'create_file', path: 'signal.txt' }] }, { signal });
+  assert.equal(prompt.mock.calls[0].arguments[1].signal, signal);
+});
+
 test('pre-aborted writes skip approval and parent creation', async t => {
   const prompt = t.mock.method(approval, 'requestApproval', () => true);
   const result = await writeFileContentToDisk({ filePath: 'cancelled/x', code: 'x' }, { signal: AbortSignal.abort() });

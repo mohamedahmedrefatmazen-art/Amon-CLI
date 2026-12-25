@@ -26,6 +26,12 @@ async function runCommand(command, approved) {
   return result;
 }
 
+test('command approval receives the cancellation signal', async () => {
+  const { signal } = new AbortController();
+  await executeCommand({ command: 'echo example' }, { signal });
+  assert.equal(requestApproval.mock.calls.at(-1).arguments[1].signal, signal);
+});
+
 test('refusing approval prevents the command from creating a file', async () => {
   const command = `node -e "require('node:fs').writeFileSync('marker', 'ran')"`;
   const result = await runCommand(command, false);

@@ -57,7 +57,7 @@ async function approve(description, signal) {
   const stop = () => resolve(false);
   signal.addEventListener('abort', stop, { once: true });
   try {
-    return await Promise.race([promise, requestApproval(description)]);
+    return await Promise.race([promise, requestApproval(description, { signal })]);
   } finally {
     signal.removeEventListener('abort', stop);
   }

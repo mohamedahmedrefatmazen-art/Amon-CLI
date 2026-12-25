@@ -1,7 +1,48 @@
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import { once } from 'node:events';
 import { test, mock } from 'node:test';
 import inquirer from 'inquirer';
 import { requestApproval, setApprovalHandler } from '../services/approvalGate.js';
+
+test('pre-aborted approval skips the prompt', async t => {
+  const module = t.mock.method(inquirer, 'createPromptModule', () => assert.fail());
+  const prompt = t.mock.method(inquirer, 'prompt', () => assert.fail());
+  assert.equal(await requestApproval('Example', { signal: AbortSignal.abort() }), false);
+  assert.equal(module.mock.callCount() + prompt.mock.callCount(), 0);
+});
+
+test('abort closes an open fallback prompt', { timeout: 2000 }, async t => {
+  const controller = new AbortController();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  t.after(() => {
+    controller.abort();
+    input.destroy();
+    output.destroy();
+  });
+  const create = inquirer.createPromptModule;
+  t.mock.method(inquirer, 'createPromptModule', options => create({ ...options, input, output }));
+  const opened = once(output, 'data');
+  const result = requestApproval('Example', { signal: controller.signal });
+  await opened;
+  assert.equal(input.isPaused(), false);
+  controller.abort();
+  assert.equal(await result, false);
+  assert.equal(input.isPaused(), true);
+});
+
+test('abort refuses a pending Ink approval', { timeout: 2000 }, async t => {
+  const controller = new AbortController();
+  t.after(() => setApprovalHandler(null));
+  setApprovalHandler((description, { signal }) => {
+    assert.equal(signal, controller.signal);
+    return new Promise(() => {});
+  });
+  const result = requestApproval('Example', { signal: controller.signal });
+  controller.abort();
+  assert.equal(await result, false);
+});
 
 test('approval delegates both decisions without opening inquirer', async t => {
   const prompt = t.mock.method(inquirer, 'prompt', () => assert.fail('Unexpected prompt'));

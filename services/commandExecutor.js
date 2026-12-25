@@ -8,7 +8,7 @@ const execPromise = promisify(exec);
 const cancelled = "Command cancelled by user.";
 export async function executeCommand({ command, cwd }, { signal } = {}) {
   if (signal?.aborted) return cancelled;
-  const approved = await requestApproval(`Execute shell command: "${command}"`);
+  const approved = await requestApproval(`Execute shell command: "${command}"`, { signal });
   if (signal?.aborted) return cancelled;
   if (!approved) {
     return "Action refused by user.";
