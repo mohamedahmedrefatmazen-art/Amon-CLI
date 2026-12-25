@@ -6,6 +6,24 @@ import { MemoryManager } from './memory.js';
 import { retrieveContext } from './retriever.js'; // Add import
 import chalk from 'chalk';
 
+function argumentError(args, schema) {
+    if (!schema) return;
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+        return 'expected an object';
+    }
+    for (const key of schema.required ?? []) {
+        if (!Object.hasOwn(args, key)) return `missing required '${key}'`;
+    }
+    for (const [key, property] of Object.entries(schema.properties ?? {})) {
+        if (!Object.hasOwn(args, key)) continue;
+        const type = property?.type;
+        if (!['string', 'number', 'boolean', 'array', 'object'].includes(type)) continue;
+        const value = args[key];
+        const actual = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+        if (actual !== type) return `expected '${key}' to be ${type}, got ${actual}`;
+    }
+}
+
 export class AmonKernel {
     constructor() {
         this.messages = this.initializeMessages();
@@ -110,9 +128,13 @@ export class AmonKernel {
                     const toolName = toolCall.function.name;
                     const toolArgs = JSON.parse(toolCall.function.arguments || '{}');
                     const toolFunc = toolsMap[toolName];
+                    const schema = tools.find(tool => tool.function.name === toolName)?.function.parameters;
+                    const invalid = argumentError(toolArgs, schema);
 
                     let result;
-                    if (toolFunc) {
+                    if (invalid) {
+                        result = `Error: invalid arguments for ${toolName}: ${invalid}`;
+                    } else if (toolFunc) {
                         try {
                             result = await toolFunc(toolArgs);
                             if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {

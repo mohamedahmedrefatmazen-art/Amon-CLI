@@ -1,0 +1,64 @@
+// Mock the model (including intent and summary), retrieval, memory and session I/O.
+// Substitute a registry spy for disk writes while keeping the real write schema.
+import { test, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileContent } from '../ai/schemas.js';
+import { createMockProvider, textReply, toolCallReply } from './helpers/mockProvider.js';
+
+let provider;
+const write = mock.fn(() => 'written');
+mock.module('../services/aiClient.js', {
+    namedExports: { createChatCompletionWithFallback: request => provider(request) },
+});
+mock.module('../kernel/registry.js', {
+    namedExports: {
+        getTools: () => ({ write_file_content: write, external: write }),
+        getToolDefinitions: () => [writeFileContent],
+    },
+});
+mock.module('../services/file-executer.js', {
+    namedExports: { loadSession() {}, saveSession() {}, getCurrentProjectPath: () => 'mock' },
+});
+mock.module('../kernel/retriever.js', { namedExports: { retrieveContext: () => [] } });
+mock.module('../kernel/memory.js', {
+    namedExports: { MemoryManager: class {
+        getContextPrompt() { return ''; }
+        updateProjectSummary() {}
+    } },
+});
+const { AmonKernel } = await import('../kernel/engine.js');
+
+async function runCall(args, extra = [], name = 'write_file_content') {
+    write.mock.resetCalls();
+    provider = createMockProvider([
+        textReply('core'), toolCallReply(name, args), ...extra, textReply('Done'),
+    ]);
+    assert.equal(await new AmonKernel().run('Write a file'), 'Done');
+    const result = provider.calls.at(-1).messages.at(-1);
+    assert.equal(result.role, 'tool');
+    assert.equal(result.tool_call_id, 'call_1');
+    return result.content;
+}
+
+for (const [args, reason] of [
+    [{ filePath: 'a.js' }, "missing required 'code'"],
+    [{ code: 'x' }, "missing required 'filePath'"],
+    [{ filePath: 'a.js', code: 42 }, "expected 'code' to be string, got number"],
+]) {
+    test(`rejects invalid write arguments: ${reason}`, async () => {
+        assert.equal(await runCall(args), `Error: invalid arguments for write_file_content: ${reason}`);
+        assert.equal(write.mock.callCount(), 0);
+    });
+}
+
+test('executes a valid write including empty code', async () => {
+    const args = { filePath: 'a.js', code: '' };
+    assert.equal(await runCall(args, [textReply('{}')]), 'written');
+    assert.equal(write.mock.callCount(), 1);
+    assert.deepEqual(write.mock.calls[0].arguments, [args]);
+});
+
+test('allows an external tool without a schema', async () => {
+    assert.equal(await runCall({}, [], 'external'), 'written');
+    assert.equal(write.mock.callCount(), 1);
+});
