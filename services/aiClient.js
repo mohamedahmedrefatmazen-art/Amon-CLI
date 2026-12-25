@@ -19,10 +19,8 @@ export const rl = readline.createInterface({
 
 export const model_list = [
     'openai/gpt-oss-120b',
-    'llama-3.3-70b-versatile',
     'openai/gpt-oss-20b',
-    'qwen/qwen3.6-27b',
-    'llama-3.1-8b-instant',
+    'qwen/qwen3.8-27b',
 ];
 export const openrouter_model_list = [
     '~deepseek/deepseek-v4-flash-latest',
@@ -33,7 +31,6 @@ export const openrouter_model_list = [
     'deepseek/deepseek-chat-v3.1',
     'deepseek/deepseek-r1-0528',
     'deepseek/deepseek-chat-v3-0324',
-    'anthropic/claude-3-haiku',
     'google/gemini-2.5-flash-lite'
 ];
 export const claude_model_list = [
