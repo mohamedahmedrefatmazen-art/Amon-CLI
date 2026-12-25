@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, mock, test } from 'node:test';
 import { makeTempDir, removeTempDir } from './helpers/tmp.js';
+import { createMockProvider, textReply } from './helpers/mockProvider.js';
 
 const cwd = process.cwd();
 const dir = makeTempDir();
@@ -10,8 +11,21 @@ after(() => {
   removeTempDir(dir);
 });
 
-mock.module('../services/config-service.js', { exports: { getConfig: () => ({}) } });
-const { pruneContext, rl } = await import('../services/aiClient.js');
+for (const name of ['GITHUB_MCP_TOKEN', 'FIGMA_ACCESS_TOKEN', 'OPENROUTER_API_KEY',
+  'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY']) {
+  delete process.env[name];
+}
+mock.module('../services/config-service.js', { exports: { getConfig: () => ({ groqApiKey: 'mock' }) } });
+mock.module('../services/usageTracker.js', { exports: { recordUsage() {} } });
+const create = mock.fn();
+class MockGroq {
+  chat = { completions: { create } };
+}
+mock.module('groq-sdk', { exports: { default: MockGroq } });
+const {
+  pruneContext, rl, markModelFailed, isCoolingDown, FAILED_MODEL_COOLDOWN_MS,
+  createChatCompletionWithFallback, model_list,
+} = await import('../services/aiClient.js');
 after(() => rl.close());
 
 const messages = [
@@ -20,6 +34,28 @@ const messages = [
   { role: 'assistant', content: 'First answer' },
   { role: 'user', content: 'Next question' },
 ];
+
+test('a failed model cools down for exactly three minutes', () => {
+  assert.equal(FAILED_MODEL_COOLDOWN_MS, 180_000);
+  markModelFailed('test-model', 0);
+  assert.equal(isCoolingDown('test-model', 60_000), true);
+  assert.equal(isCoolingDown('test-model', FAILED_MODEL_COOLDOWN_MS - 1), true);
+  assert.equal(isCoolingDown('test-model', FAILED_MODEL_COOLDOWN_MS), false);
+});
+
+test('fallback skips a failed Groq model until the cooldown expires', async () => {
+  const provider = createMockProvider([textReply('fallback'), textReply('again'), textReply('recovered')]);
+  create.mock.mockImplementation(provider);
+  create.mock.mockImplementationOnce(async () => { throw new Error('429'); });
+  const request = time => createChatCompletionWithFallback({ messages, now: () => time });
+  await request(100);
+  await request(100 + 60_000);
+  const result = await request(100 + FAILED_MODEL_COOLDOWN_MS);
+  assert.equal(result.choices[0].message.content, 'recovered');
+  const [first, second] = model_list;
+  assert.deepEqual(create.mock.calls.map(call => call.arguments[0].model),
+    [first, second, second, first]);
+});
 
 test('pruneContext returns the same array below and at the limit', () => {
   assert.strictEqual(pruneContext(messages), messages);

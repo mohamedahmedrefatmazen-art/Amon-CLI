@@ -61,7 +61,20 @@ export const kimi_model_list = [
 // Runtime forced model (set by the model selector UI)
 let forcedModel = null;
 let lastSuccessfulModel = null; // Cache last successful model
-const failedModels = new Set();
+export const FAILED_MODEL_COOLDOWN_MS = 3 * 60_000;
+const failedModels = new Map();
+
+export function markModelFailed(model, now = Date.now()) {
+    failedModels.set(model, now);
+}
+
+export function isCoolingDown(model, now = Date.now()) {
+    const failedAt = failedModels.get(model);
+    if (failedAt === undefined) return false;
+    if (now - failedAt < FAILED_MODEL_COOLDOWN_MS) return true;
+    failedModels.delete(model);
+    return false;
+}
 
 export function setForcedModel(provider, name) {
     forcedModel = { provider, name };
@@ -166,7 +179,7 @@ async function callOllama(messages, model) {
 }
 
 // main CLI agent function
-export async function createChatCompletionWithFallback({messages, tools, signal}) {
+export async function createChatCompletionWithFallback({messages, tools, signal, now = Date.now}) {
     const prunedMessages = pruneContext(messages);
     const clients = getClients();
     const { groq, openrouter, anthropic, anthropicKey, geminiKey, deepseek, kimi, ollama } = clients;
@@ -263,14 +276,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     // Tier 1: Groq
     if (groq) {
         for (const model of model_list) {
-            if (failedModels.has(model)) continue;
+            if (isCoolingDown(model, now())) continue;
             try {
                 const res = await groq.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'groq', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(model);
+                markModelFailed(model, now());
                 console.log(chalk.yellow(`Groq Model ${model} failed, trying next model`));
             }
         }
@@ -280,14 +293,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     console.log(chalk.magenta('Groq exhausted or not configured — trying OpenRouter...'));
     if (openrouter) {
         for (const openRouterModel of openrouter_model_list) {
-            if (failedModels.has(openRouterModel)) continue;
+            if (isCoolingDown(openRouterModel, now())) continue;
             try {
                 const res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: openRouterModel }, { signal });
                 recordUsage({ model: openRouterModel, provider: 'openrouter', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(openRouterModel);
+                markModelFailed(openRouterModel, now());
                 console.log(chalk.yellow(`OpenRouter Model ${openRouterModel} failed, trying next model`));
             }
         }
@@ -297,14 +310,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     if (anthropic && anthropicKey) {
         console.log(chalk.magenta('Groq + OpenRouter exhausted — trying Claude...'));
         for (const model of claude_model_list) {
-            if (failedModels.has(model)) continue;
+            if (isCoolingDown(model, now())) continue;
             try {
                 const res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, model, signal);
                 recordUsage({ model, provider: 'anthropic' });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(model);
+                markModelFailed(model, now());
                 console.log(chalk.yellow(`Claude Model ${model} failed, trying next model`));
             }
         }
@@ -314,14 +327,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     if (geminiKey) {
         console.log(chalk.magenta('Groq + OpenRouter + Claude exhausted — trying Gemini...'));
         for (const modelName of gemini_model_list) {
-            if (failedModels.has(modelName)) continue;
+            if (isCoolingDown(modelName, now())) continue;
             try {
                 const res = await callGemini({ messages: prunedMessages, tools }, geminiKey, modelName, signal);
                 recordUsage({ model: modelName, provider: 'gemini' });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(modelName);
+                markModelFailed(modelName, now());
                 console.log(chalk.yellow(`Gemini model ${modelName} failed, trying next model`));
             }
         }
@@ -331,14 +344,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     if (deepseek) {
         console.log(chalk.magenta('Groq + OpenRouter + Claude + Gemini exhausted — trying DeepSeek...'));
         for (const model of deepseek_model_list) {
-            if (failedModels.has(model)) continue;
+            if (isCoolingDown(model, now())) continue;
             try {
                 const res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'deepseek', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(model);
+                markModelFailed(model, now());
                 console.log(chalk.yellow(`DeepSeek Model ${model} failed, trying next model`));
             }
         }
@@ -348,14 +361,14 @@ export async function createChatCompletionWithFallback({messages, tools, signal}
     if (kimi) {
         console.log(chalk.magenta('Groq + OpenRouter + Claude + Gemini + DeepSeek exhausted — trying Kimi...'));
         for (const model of kimi_model_list) {
-            if (failedModels.has(model)) continue;
+            if (isCoolingDown(model, now())) continue;
             try {
                 const res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'kimi', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
                 return res;
             } catch (error) {
                 lastError = error;
-                failedModels.add(model);
+                markModelFailed(model, now());
                 console.log(chalk.yellow(`Kimi Model ${model} failed, trying next model`));
             }
         }
