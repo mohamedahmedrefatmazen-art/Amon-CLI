@@ -1,5 +1,6 @@
 import chalk from 'chalk';
-import { readFile, writeFileContentToDisk, getCurrentProjectPath } from '../services/file-executer.js';
+import fs from 'node:fs/promises';
+import { readFile, resolveInsideProject, getCurrentProjectPath } from '../services/file-executer.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -45,12 +46,19 @@ export class MemoryManager {
         const updated = { ...current, ...newSummaryData, lastUpdated: Date.now() };
         
         try {
-            const filePath = path.join(this.memoryDir, this.summaryFile);
+            const { resolved: filePath, error } = await resolveInsideProject(
+                path.join(this.memoryDir, this.summaryFile), getCurrentProjectPath()
+            );
+            if (error) throw new Error(error);
             console.log(chalk.dim(`[MemoryManager] Attempting to write to: ${filePath}`));
-            await writeFileContentToDisk({ 
-                filePath: filePath, 
-                code: JSON.stringify(updated, null, 2) 
-            });
+            const content = JSON.stringify(updated, null, 2);
+            const expected = Buffer.byteLength(content);
+            await fs.mkdir(path.dirname(filePath), { recursive: true });
+            await fs.writeFile(filePath, content);
+            const { size } = await fs.stat(filePath);
+            if (size !== expected) {
+                throw new Error(`${filePath}: expected ${expected} bytes, found ${size}`);
+            }
             console.log(chalk.dim('[MemoryManager] Successfully wrote summary.'));
         } catch (e) {
             console.error(chalk.red('[MemoryManager] Error writing summary:'), e.message);
