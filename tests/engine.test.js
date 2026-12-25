@@ -45,6 +45,27 @@ test('stops after three model steps and saves all tool results', async () => {
     assert.deepEqual(messages.at(-1), { role: 'assistant', content: result });
 });
 
+test('a refusal skips remaining calls and ends the turn without another model request', async () => {
+    write.mock.resetCalls();
+    write.mock.mockImplementationOnce(() => 'Action refused by user.');
+    saveSession.mock.resetCalls();
+    const reply = toolCallReply('write_file_content', { filePath: 'a.js', code: '' }, 'a');
+    reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'b').choices[0].message.tool_calls);
+    provider = createMockProvider([textReply('core'), reply]);
+
+    const result = await new AmonKernel().run('Write a file');
+    assert.equal(result, 'Okay, I did not run write_file_content. Tell me what you want to do instead.');
+    assert.equal(provider.calls.length, 2);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(saveSession.mock.callCount(), 1);
+    const [messages] = saveSession.mock.calls[0].arguments;
+    assert.deepEqual(messages.slice(-3), [
+        { role: 'tool', tool_call_id: 'a', content: 'Action refused by user.' },
+        { role: 'tool', tool_call_id: 'b', content: 'Skipped: a previous action was refused' },
+        { role: 'assistant', content: result },
+    ]);
+});
+
 test('executes a no-argument tool with empty or omitted arguments', async () => {
     for (const raw of ['', '  \n', null, undefined]) {
         write.mock.resetCalls();

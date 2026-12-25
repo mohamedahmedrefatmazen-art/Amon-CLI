@@ -129,7 +129,16 @@ export class AmonKernel {
             this.messages.push(message);
 
             if (message.tool_calls && message.tool_calls.length > 0) {
+                let refusedTool;
                 for (const toolCall of message.tool_calls) {
+                    if (refusedTool) {
+                        this.messages.push({
+                            role: 'tool',
+                            tool_call_id: toolCall.id,
+                            content: 'Skipped: a previous action was refused'
+                        });
+                        continue;
+                    }
                     const toolName = toolCall.function.name;
                     let toolArgs;
                     try {
@@ -152,7 +161,9 @@ export class AmonKernel {
                     } else if (toolFunc) {
                         try {
                             result = await toolFunc(toolArgs);
-                            if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
+                            if (typeof result === 'string' && result.startsWith('Action refused by user')) {
+                                refusedTool = toolName;
+                            } else if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
                                 await this.updateSummaryAfterAction(toolName, toolArgs, result);
                             }
                         } catch (error) {
@@ -167,6 +178,12 @@ export class AmonKernel {
                         tool_call_id: toolCall.id,
                         content: typeof result === 'string' ? result : JSON.stringify(result)
                     });
+                }
+                if (refusedTool) {
+                    const content = `Okay, I did not run ${refusedTool}. Tell me what you want to do instead.`;
+                    this.messages.push({ role: 'assistant', content });
+                    await saveSession(this.messages, getCurrentProjectPath());
+                    return content;
                 }
                 continue;
             } else {
