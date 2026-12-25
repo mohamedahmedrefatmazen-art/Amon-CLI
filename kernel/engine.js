@@ -5,6 +5,7 @@ import { saveSession, loadSession, getCurrentProjectPath } from '../services/fil
 import { MemoryManager } from './memory.js';
 import { retrieveContext } from './retriever.js'; // Add import
 import chalk from 'chalk';
+import { getConfig } from '../services/config-service.js';
 
 function argumentError(args, schema) {
     if (!schema) return;
@@ -28,7 +29,7 @@ export class AmonKernel {
     constructor({ maxSteps = 25 } = {}) {
         this.maxSteps = maxSteps;
         this.messages = this.initializeMessages();
-        this.activeModes = ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
+        this.setModes(['core', 'project', 'figma', 'dga', 'planning', 'misc']);
         this.memory = new MemoryManager();
     }
 
@@ -43,6 +44,7 @@ export class AmonKernel {
     }
 
     setModes(modes) {
+        this.configuredModes = modes;
         this.activeModes = modes;
     }
 
@@ -96,9 +98,20 @@ export class AmonKernel {
         if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
             throw new RangeError('maxSteps must be a positive safe integer');
         }
-        const detectedModes = await this.detectIntent(userPrompt);
-        this.setModes(detectedModes);
-        console.log(chalk.dim(`[Kernel] Mode detected: ${detectedModes.join(', ')}`));
+        const { legacyKernelCalls } = getConfig();
+        if (legacyKernelCalls) {
+            this.activeModes = await this.detectIntent(userPrompt);
+            console.log(chalk.dim(`[Kernel] Mode detected: ${this.activeModes.join(', ')}`));
+        } else {
+            this.activeModes = this.configuredModes;
+        }
+        const actions = [];
+        const finish = async content => {
+            if (actions.length) {
+                await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`);
+            }
+            return content;
+        };
 
         // RAG Retrieval
         const ragContext = await retrieveContext(userPrompt, 10);
@@ -122,7 +135,7 @@ export class AmonKernel {
             });
 
             if (!response || !response.choices || response.choices.length === 0) {
-                return "The AI returned an empty response. Please try again.";
+                return finish("The AI returned an empty response. Please try again.");
             }
 
             const message = response.choices[0].message;
@@ -164,7 +177,11 @@ export class AmonKernel {
                             if (typeof result === 'string' && result.startsWith('Action refused by user')) {
                                 refusedTool = toolName;
                             } else if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
-                                await this.updateSummaryAfterAction(toolName, toolArgs, result);
+                                if (legacyKernelCalls) {
+                                    await this.updateSummaryAfterAction(toolName, toolArgs, result);
+                                } else {
+                                    actions.push({ toolName, args: toolArgs, result });
+                                }
                             }
                         } catch (error) {
                             result = `Error executing tool ${toolName}: ${error.message}`;
@@ -183,23 +200,27 @@ export class AmonKernel {
                     const content = `Okay, I did not run ${refusedTool}. Tell me what you want to do instead.`;
                     this.messages.push({ role: 'assistant', content });
                     await saveSession(this.messages, getCurrentProjectPath());
-                    return content;
+                    return finish(content);
                 }
                 continue;
             } else {
                 await saveSession(this.messages, getCurrentProjectPath());
-                return message.content;
+                return finish(message.content);
             }
         }
 
         const content = `Stopped after ${maxSteps} ${maxSteps === 1 ? 'step' : 'steps'} without finishing. Tell me how to continue.`;
         this.messages.push({ role: 'assistant', content });
         await saveSession(this.messages, getCurrentProjectPath());
-        return content;
+        return finish(content);
     }
 
     async updateSummaryAfterAction(toolName, args, result) {
-        const summaryPrompt = `Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}, update the project summary. 
+        return this.updateSummary(`Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}`);
+    }
+
+    async updateSummary(context) {
+        const summaryPrompt = `${context}, update the project summary.
         Return ONLY a JSON object with these fields: currentFocus (string), keyDecisions (array of strings), recentChanges (array of strings).`;
 
         try {

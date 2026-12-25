@@ -6,6 +6,8 @@ import { writeFileContent } from '../ai/schemas.js';
 import { createMockProvider, textReply, toolCallReply } from './helpers/mockProvider.js';
 
 let provider;
+const getConfig = mock.fn(() => ({}));
+mock.module('../services/config-service.js', { namedExports: { getConfig } });
 const saveSession = mock.fn();
 const write = mock.fn(() => 'written');
 mock.module('../services/aiClient.js', {
@@ -31,7 +33,6 @@ const { AmonKernel } = await import('../kernel/engine.js');
 
 test('stops after three model steps and saves all tool results', async () => {
     const kernel = new AmonKernel({ maxSteps: 3 });
-    kernel.detectIntent = async () => ['core'];
     const ids = ['a', 'b', 'c'];
     provider = createMockProvider(ids.map(id => toolCallReply('external', {}, id)));
     saveSession.mock.resetCalls();
@@ -51,11 +52,11 @@ test('a refusal skips remaining calls and ends the turn without another model re
     saveSession.mock.resetCalls();
     const reply = toolCallReply('write_file_content', { filePath: 'a.js', code: '' }, 'a');
     reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'b').choices[0].message.tool_calls);
-    provider = createMockProvider([textReply('core'), reply]);
+    provider = createMockProvider([reply]);
 
     const result = await new AmonKernel().run('Write a file');
     assert.equal(result, 'Okay, I did not run write_file_content. Tell me what you want to do instead.');
-    assert.equal(provider.calls.length, 2);
+    assert.equal(provider.calls.length, 1);
     assert.equal(write.mock.callCount(), 1);
     assert.equal(saveSession.mock.callCount(), 1);
     const [messages] = saveSession.mock.calls[0].arguments;
@@ -71,7 +72,7 @@ test('executes a no-argument tool with empty or omitted arguments', async () => 
         write.mock.resetCalls();
         const reply = toolCallReply('external', {});
         reply.choices[0].message.tool_calls[0].function.arguments = raw;
-        provider = createMockProvider([textReply('core'), reply, textReply('Done')]);
+        provider = createMockProvider([reply, textReply('Done')]);
         assert.equal(await new AmonKernel().run('Run external'), 'Done');
         assert.equal(write.mock.callCount(), 1);
         assert.deepEqual(write.mock.calls[0].arguments, [{}]);
@@ -81,10 +82,11 @@ test('executes a no-argument tool with empty or omitted arguments', async () => 
 async function runCall(args, extra = [], name = 'write_file_content') {
     write.mock.resetCalls();
     provider = createMockProvider([
-        textReply('core'), toolCallReply(name, args), ...extra, textReply('Done'),
+        toolCallReply(name, args), textReply('Done'), ...extra,
     ]);
     assert.equal(await new AmonKernel().run('Write a file'), 'Done');
-    const result = provider.calls.at(-1).messages.at(-1);
+    assert.equal(provider.calls.length, 2 + extra.length);
+    const result = provider.calls[1].messages.at(-1);
     assert.equal(result.role, 'tool');
     assert.equal(result.tool_call_id, 'call_1');
     return result.content;
@@ -105,7 +107,7 @@ test('returns one tool error for malformed JSON and continues the session', asyn
     write.mock.resetCalls();
     const reply = toolCallReply('write_file_content', {});
     reply.choices[0].message.tool_calls[0].function.arguments = '{not json';
-    provider = createMockProvider([textReply('core'), reply, textReply('Done')]);
+    provider = createMockProvider([reply, textReply('Done')]);
 
     assert.equal(await new AmonKernel().run('Write a file'), 'Done');
     const results = provider.calls.at(-1).messages.filter(message => message.role === 'tool');
@@ -126,3 +128,25 @@ test('allows an external tool without a schema', async () => {
     assert.equal(await runCall({}, [], 'external'), 'written');
     assert.equal(write.mock.callCount(), 1);
 });
+
+for (const legacy of [false, true]) {
+    test(legacy ? 'legacy calls detect intent and summarize each write' : 'default calls summarize both writes after the final reply', async () => {
+        if (legacy) getConfig.mock.mockImplementationOnce(() => ({ legacyKernelCalls: true }));
+        const kernel = new AmonKernel();
+        kernel.setModes(['core']);
+        const [a, b] = ['a.js', 'b.js'].map(filePath =>
+            toolCallReply('write_file_content', { filePath, code: '' }, filePath));
+        provider = createMockProvider(legacy
+            ? [textReply('project'), a, textReply('{}'), b, textReply('{}'), textReply('Done')]
+            : [a, b, textReply('Done'), textReply('{}')]);
+
+        assert.equal(await kernel.run('Write two files'), 'Done');
+        assert.deepEqual(kernel.activeModes, legacy ? ['core', 'project'] : ['core']);
+        assert.deepEqual(provider.calls.map(call => call.tools.length),
+            legacy ? [0, 1, 0, 1, 0, 1] : [1, 1, 1, 0]);
+        const prompts = provider.calls.map(call => call.messages[0].content);
+        if (legacy) assert.match(prompts[0], /Analyze the prompt/);
+        assert.match(prompts[legacy ? 2 : 3], /a\.js/);
+        assert.match(prompts[legacy ? 4 : 3], /b\.js/);
+    });
+}
