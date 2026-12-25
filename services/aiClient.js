@@ -178,8 +178,46 @@ async function callOllama(messages, model) {
     };
 }
 
+// Wrap one active engine run in beginTask() and endTask() (in finally).
+// Responses always identify the answering provider:model in _amonModel.
+// Within a task, a change adds _amonModelWarning and calls the synchronous
+// listener(warning, previous, current). Pass null to unregister it.
+let activeTask = null;
+let onModelChange = null;
+
+export function beginTask() {
+    activeTask = { model: null };
+}
+
+export function endTask() {
+    activeTask = null;
+}
+
+export function setModelChangeListener(fn) {
+    onModelChange = fn;
+}
+
+function answered(task, res, provider, model) {
+    const current = provider + ':' + (res.model || model);
+    const result = { ...res, _amonModel: current };
+    if (!task || task !== activeTask) return result;
+
+    const previous = task.model;
+    task.model = current;
+    if (previous && previous !== current) {
+        result._amonModelWarning = 'Model changed from ' + previous + ' to ' + current;
+        try {
+            onModelChange?.(result._amonModelWarning, previous, current);
+        } catch {
+            // A UI listener failure must never trigger provider fallback.
+        }
+    }
+    return result;
+}
+
 // main CLI agent function
 export async function createChatCompletionWithFallback({messages, tools, signal, now = Date.now}) {
+    const task = activeTask;
     const prunedMessages = pruneContext(messages);
     const clients = getClients();
     const { groq, openrouter, anthropic, anthropicKey, geminiKey, deepseek, kimi, ollama } = clients;
@@ -197,7 +235,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             else if (lastSuccessfulModel.provider === 'kimi') res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model: lastSuccessfulModel.model }, { signal });
             else if (lastSuccessfulModel.provider === 'ollama') res = await callOllama(prunedMessages, lastSuccessfulModel.model);
             
-            if (res) return res;
+            if (res) return answered(task, res, lastSuccessfulModel.provider, lastSuccessfulModel.model);
         } catch (e) {
             console.log(chalk.dim(`[AIClient] Cached model ${lastSuccessfulModel.provider} failed.`));
             lastSuccessfulModel = null;
@@ -222,44 +260,44 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
                 if (!groq) throw new Error('Groq client is not initialized.');
                 const res = await groq.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
                 recordUsage({ model: name, provider: 'groq', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'groq', name);
             }
             if (provider === 'openrouter') {
                 if (!openrouter) throw new Error('OpenRouter client is not initialized.');
                 const res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
                 recordUsage({ model: name, provider: 'openrouter', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'openrouter', name);
             }
             // Accept both 'claude' (selector prefix) and 'anthropic' (legacy)
             if (provider === 'claude' || provider === 'anthropic') {
                 if (!anthropicKey) throw new Error('Anthropic API key is not configured (missing ANTHROPIC_API_KEY).');
                 const res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, name, signal);
                 recordUsage({ model: name, provider: 'anthropic' });
-                return res;
+                return answered(task, res, 'anthropic', name);
             }
             if (provider === 'gemini') {
                 if (!geminiKey) throw new Error('Gemini API key is not configured.');
                 const res = await callGemini({ messages: prunedMessages, tools }, geminiKey, name, signal);
                 recordUsage({ model: name, provider: 'gemini' });
-                return res;
+                return answered(task, res, 'gemini', name);
             }
             if (provider === 'deepseek') {
                 if (!deepseek) throw new Error('DeepSeek client is not initialized.');
                 const res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
                 recordUsage({ model: name, provider: 'deepseek', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'deepseek', name);
             }
             if (provider === 'kimi') {
                 if (!kimi) throw new Error('Kimi client is not initialized.');
                 const res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
                 recordUsage({ model: name, provider: 'kimi', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'kimi', name);
             }
             // Updated Ollama for forced model
             if (provider === 'ollama') {
                 const res = await callOllama(prunedMessages, name);
                 recordUsage({ model: name, provider: 'ollama' });
-                return res;
+                return answered(task, res, 'ollama', name);
             }
             throw new Error(`Provider "${provider}" is not recognized.`);
         } catch (error) {
@@ -280,7 +318,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await groq.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'groq', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'groq', model);
             } catch (error) {
                 lastError = error;
                 markModelFailed(model, now());
@@ -297,7 +335,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: openRouterModel }, { signal });
                 recordUsage({ model: openRouterModel, provider: 'openrouter', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'openrouter', openRouterModel);
             } catch (error) {
                 lastError = error;
                 markModelFailed(openRouterModel, now());
@@ -314,7 +352,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, model, signal);
                 recordUsage({ model, provider: 'anthropic' });
-                return res;
+                return answered(task, res, 'anthropic', model);
             } catch (error) {
                 lastError = error;
                 markModelFailed(model, now());
@@ -331,7 +369,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await callGemini({ messages: prunedMessages, tools }, geminiKey, modelName, signal);
                 recordUsage({ model: modelName, provider: 'gemini' });
-                return res;
+                return answered(task, res, 'gemini', modelName);
             } catch (error) {
                 lastError = error;
                 markModelFailed(modelName, now());
@@ -348,7 +386,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'deepseek', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'deepseek', model);
             } catch (error) {
                 lastError = error;
                 markModelFailed(model, now());
@@ -365,7 +403,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             try {
                 const res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
                 recordUsage({ model, provider: 'kimi', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return res;
+                return answered(task, res, 'kimi', model);
             } catch (error) {
                 lastError = error;
                 markModelFailed(model, now());

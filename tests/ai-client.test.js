@@ -25,6 +25,7 @@ mock.module('groq-sdk', { exports: { default: MockGroq } });
 const {
   pruneContext, rl, markModelFailed, isCoolingDown, FAILED_MODEL_COOLDOWN_MS,
   createChatCompletionWithFallback, model_list,
+  beginTask, endTask, setModelChangeListener,
 } = await import('../services/aiClient.js');
 after(() => rl.close());
 
@@ -55,6 +56,41 @@ test('fallback skips a failed Groq model until the cooldown expires', async () =
   const [first, second] = model_list;
   assert.deepEqual(create.mock.calls.map(call => call.arguments[0].model),
     [first, second, second, first]);
+});
+
+test('only a change between successful answers in the same task warns', async t => {
+  t.after(() => {
+    endTask();
+    setModelChangeListener(null);
+  });
+  const changes = [];
+  setModelChangeListener((...args) => changes.push(args));
+  const replies = ['a', 'a', 'b', 'b', 'a', 'b', 'a'];
+  create.mock.mockImplementation(createMockProvider(
+    replies.map(model => ({ ...textReply('ok'), model }))
+  ));
+  const request = () => createChatCompletionWithFallback({ messages });
+  beginTask();
+  const first = await request();
+  assert.equal(first._amonModel, 'groq:a');
+  assert.equal(first._amonModelWarning, undefined);
+  assert.equal((await request())._amonModelWarning, undefined);
+  const changed = await request();
+  assert.equal(changed._amonModel, 'groq:b');
+  const warning = 'Model changed from groq:a to groq:b';
+  assert.equal(changed._amonModelWarning, warning);
+  assert.equal((await request())._amonModelWarning, undefined);
+  assert.equal((await request())._amonModelWarning, 'Model changed from groq:b to groq:a');
+  beginTask();
+  assert.equal((await request())._amonModelWarning, undefined);
+  endTask();
+  const outside = await request();
+  assert.equal(outside._amonModel, 'groq:a');
+  assert.equal(outside._amonModelWarning, undefined);
+  assert.deepEqual(changes, [
+    [warning, 'groq:a', 'groq:b'],
+    ['Model changed from groq:b to groq:a', 'groq:b', 'groq:a'],
+  ]);
 });
 
 test('pruneContext returns the same array below and at the limit', () => {
