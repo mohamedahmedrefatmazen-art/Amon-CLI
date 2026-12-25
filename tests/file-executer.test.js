@@ -29,15 +29,28 @@ after(() => {
   mock.restoreAll();
 });
 
-test('writeFileContentToDisk creates missing parents and writes the exact content', async () => {
+test('writeFileContentToDisk refuses without creating parents or overwriting files', async t => {
+  t.mock.method(approval, 'requestApproval', async () => false);
+  await writeFile('existing.txt', 'original');
+  for (const filePath of ['refused/new.txt', 'existing.txt']) {
+    assert.equal(await writeFileContentToDisk({ filePath, code: 'new' }), 'Action refused by user.');
+  }
+  assert.equal(existsSync('refused'), false);
+  assert.equal(await readFromDisk('existing.txt', 'utf8'), 'original');
+});
+
+test('writeFileContentToDisk creates missing parents and writes the exact content', async t => {
+  const prompt = t.mock.method(approval, 'requestApproval', async () => true);
   const filePath = 'nested/folder/message.txt';
   const code = 'Hello, 🌍!\nSecond line\n';
   const result = await writeFileContentToDisk({ filePath, code });
+  assert.deepEqual(prompt.mock.calls.map(call => call.arguments), [[`Write ${filePath} (${Buffer.byteLength(code)} bytes)`]]);
   assert.equal(result, `Successfully wrote ${filePath} (${Buffer.byteLength(code)} bytes).`);
   assert.equal(await readFromDisk(filePath, 'utf8'), code);
 });
 
-test('writeFileContentToDisk overwrites an existing file', async () => {
+test('writeFileContentToDisk overwrites an existing file', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
   const filePath = 'overwrite.txt';
   await writeFileContentToDisk({ filePath, code: 'original content' });
   await writeFileContentToDisk({ filePath, code: 'new' });
@@ -71,7 +84,8 @@ test('rejects an absolute path in a sibling with the same prefix', async () => {
   assert.equal(existsSync(filePath), false);
 });
 
-test('reads a normal nested path after writing it', async () => {
+test('reads a normal nested path after writing it', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
   const filePath = 'src/lib/example.txt';
   await writeFileContentToDisk({ filePath, code: 'nested' });
   assert.equal(await readFile(filePath), 'nested');
@@ -114,6 +128,7 @@ test('returns an error when filePath or code is missing or invalid without writi
 });
 
 test('rejects a size mismatch and a failed stat', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
   const args = { filePath: 'verify.txt', code: 'abc' };
   const stat = t.mock.method(fs, 'stat', async () => ({ isFile: () => true, size: 1 }));
   assert.match(await writeFileContentToDisk(args), /^Error: expected 3 bytes .*found 1/);

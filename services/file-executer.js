@@ -168,9 +168,10 @@ export async function writeFileContentToDisk(args) {
   const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
   if (error) return error;
   try {
+    const expected = Buffer.byteLength(code);
+    if (!await requestApproval(`Write ${filePath} (${expected} bytes)`)) return "Action refused by user.";
     await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
     await fs.writeFile(fullFilePath, code, "utf-8");
-    const expected = Buffer.byteLength(code);
     const { size } = await verifyCreated(fullFilePath, 'file');
     if (size !== expected) return `Error: expected ${expected} bytes in ${filePath}, found ${size}.`;
     return `Successfully wrote ${filePath} (${size} bytes).`;

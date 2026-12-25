@@ -1,4 +1,5 @@
-import React, { useState, useRef, useMemo } from "react";
+import React, { useState, useRef, useMemo, useEffect } from "react";
+import { setApprovalHandler } from "./services/approvalGate.js";
 import { render, Box, Text, useInput, Static } from "ink";
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
@@ -19,6 +20,10 @@ import { setForcedModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 
 const e = React.createElement;
+
+export function canSubmit(isThinking, pendingAction) {
+  return !isThinking && !pendingAction;
+}
 
 function App({ initialMessages }) {
   const [messages] = useState(initialMessages);
@@ -46,6 +51,23 @@ function App({ initialMessages }) {
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [pendingAction, setPendingAction] = useState(null);
+  const [acceptSelected, setAcceptSelected] = useState(false);
+  // Block repeat submissions immediately, before React commits the next render.
+  const running = useRef(false);
+  const approval = useRef(null);
+  useEffect(() => {
+    setApprovalHandler(description => new Promise(resolve => {
+      if (approval.current) return resolve(false);
+      approval.current = { description, resolve };
+      setAcceptSelected(false);
+      setPendingAction(approval.current);
+    }));
+    return () => {
+      setApprovalHandler(null);
+      approval.current?.resolve(false);
+      approval.current = null;
+    };
+  }, []);
   const modelOptions = Object.entries(availableModels).flatMap(([provider, models]) =>
     models.map(model => `${provider}:${model}`)
   );
@@ -58,6 +80,18 @@ function App({ initialMessages }) {
       console.log(chalk.yellow(`\nSkip requested`));
     }
     
+    if (pendingAction && pendingAction === approval.current) {
+      if (key.leftArrow || key.upArrow) setAcceptSelected(true);
+      else if (key.rightArrow || key.downArrow) setAcceptSelected(false);
+      else if (inputChar === 'y' || inputChar === 'n' || key.return) {
+        approval.current = null;
+        setPendingAction(null);
+        pendingAction.resolve(key.return ? acceptSelected : inputChar === 'y');
+      }
+      return;
+    }
+    if (!canSubmit(isThinking, pendingAction)) return;
+
     // Model selector navigation
     if (isModelSelectorOpen) {
       if (key.upArrow) {
@@ -144,6 +178,7 @@ function App({ initialMessages }) {
   }
 
   async function handleSubmit(value) {
+    if (!canSubmit(isThinking || running.current, pendingAction || approval.current)) return;
     const userText = value.trim();
     setInput("");
     setSuggestions([]);
@@ -191,16 +226,18 @@ function App({ initialMessages }) {
     }
     setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
 
-    const extractedContent = await buildMessageWithFileContext(userText);
-    const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
-    isFirstTurn.current = false;
-
+    running.current = true;
     setIsThinking(true);
-    // Use the kernel to run the prompt
-    const answer = await kernel.run(content);
-    setIsThinking(false);
-
-    setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
+    try {
+      const extractedContent = await buildMessageWithFileContext(userText);
+      const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
+      isFirstTurn.current = false;
+      const answer = await kernel.run(content);
+      setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
+    } finally {
+      running.current = false;
+      setIsThinking(false);
+    }
   }
   const colorFor = { user: "yellow", agent: "white", system: "gray", tool: "white", error: "red" };
 
@@ -224,7 +261,7 @@ function App({ initialMessages }) {
         )
       )
     ) : null,
-    isThinking ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
+    isThinking && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
     suggestions.length > 0
       ? e(
         Box,
@@ -239,19 +276,21 @@ function App({ initialMessages }) {
         e(Text, { color: "gray", dimColor: true }, "(↑/↓ to navigate, Tab to select)")
       )
       : null,
-    e(
+    canSubmit(isThinking, pendingAction) ? e(
       Box,
       { borderStyle: "round", borderColor: "blue", paddingX: 1, flexDirection: 'column' },
       e(Box, null, e(Text, { color: "white", bold: true }, "> "), e(TextInput, { value: input, onChange: handleChange, onSubmit: handleSubmit })),
-    ),
+    ) : null,
     e(
       Text, {color: 'yellow'}, `Model: ${selectedModel}`
     ),
     pendingAction ? e(
       Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
-      e(Text, { color: "yellow", bold: true }, `Approval Required for: ${pendingAction.tool}`),
-      e(Text, null, `Args: ${JSON.stringify(pendingAction.args)}`),
-      e(Box, null, e(Text, null, "1. Accept  2. Refuse"))
+      e(Text, { color: "yellow", bold: true }, pendingAction.description),
+      e(Box, null,
+        e(Text, { inverse: acceptSelected }, " Accept (y) "),
+        e(Text, { inverse: !acceptSelected }, " Refuse (n) ")),
+      e(Text, { dimColor: true }, "Arrow keys to select, Enter to confirm")
     ) : null
   );
 }

@@ -1,7 +1,15 @@
 import inquirer from 'inquirer';
 import chalk from 'chalk';
 
+let approvalHandler;
+
+export function setApprovalHandler(handler) {
+  approvalHandler = handler;
+}
+
 export async function requestApproval(actionDescription) {
+  if (approvalHandler) return approvalHandler(actionDescription);
+
   console.log(chalk.yellow(`\nProposed Action: ${actionDescription}`));
 
   const { decision } = await inquirer.prompt([
