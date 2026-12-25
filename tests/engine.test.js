@@ -22,7 +22,8 @@ mock.module('../kernel/registry.js', {
 mock.module('../services/file-executer.js', {
     namedExports: { loadSession() {}, saveSession, getCurrentProjectPath: () => 'mock' },
 });
-mock.module('../kernel/retriever.js', { namedExports: { retrieveContext: () => [] } });
+const retrieveContext = mock.fn(() => [{ source: 'guide', chunk: 'Use tokens' }]);
+mock.module('../kernel/retriever.js', { namedExports: { retrieveContext } });
 mock.module('../kernel/memory.js', {
     namedExports: { MemoryManager: class {
         getContextPrompt() { return ''; }
@@ -30,6 +31,24 @@ mock.module('../kernel/memory.js', {
     } },
 });
 const { AmonKernel } = await import('../kernel/engine.js');
+
+for (const [prompt, detected, expected] of [
+    ['how are you', null, 0],
+    ['Apply the DGA design system to the login page', null, 1],
+    ['Apply DGA', 'core, project', 0],
+    ['Style the login page', 'dga', 1],
+]) {
+    test(`RAG calls for "${prompt}" with ${detected ?? 'default'} modes: ${expected}`, async () => {
+        retrieveContext.mock.resetCalls();
+        if (detected) getConfig.mock.mockImplementationOnce(() => ({ legacyKernelCalls: true }));
+        provider = createMockProvider(detected ? [textReply(detected), textReply('Done')] : [textReply('Done')]);
+        await new AmonKernel().run(prompt);
+        assert.equal(retrieveContext.mock.callCount(), expected);
+        const system = provider.calls.at(-1).messages[0].content;
+        if (expected) assert.match(system, /\[LONG-TERM KNOWLEDGE RETRIEVED:\nSource: guide\nContent: Use tokens/);
+        else assert.doesNotMatch(system, /\[LONG-TERM KNOWLEDGE RETRIEVED/);
+    });
+}
 
 test('stops after three model steps and saves all tool results', async () => {
     const kernel = new AmonKernel({ maxSteps: 3 });

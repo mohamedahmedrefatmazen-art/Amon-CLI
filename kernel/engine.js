@@ -3,9 +3,14 @@ import { createChatCompletionWithFallback } from '../services/aiClient.js';
 import { SYSTEM_INSTRUCTION } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
 import { MemoryManager } from './memory.js';
-import { retrieveContext } from './retriever.js'; // Add import
 import chalk from 'chalk';
 import { getConfig } from '../services/config-service.js';
+
+const RAG_KEYWORDS = /\bdga\b|design system|design tokens|figma/i;
+
+export function needsRag(prompt, modes, legacyKernelCalls = false) {
+    return modes.includes('dga') && (legacyKernelCalls || RAG_KEYWORDS.test(prompt));
+}
 
 function argumentError(args, schema) {
     if (!schema) return;
@@ -113,14 +118,15 @@ export class AmonKernel {
             return content;
         };
 
-        // RAG Retrieval
-        const ragContext = await retrieveContext(userPrompt, 10);
-        const ragContent = ragContext.map(item => `Source: ${item.source}\nContent: ${item.chunk}`).join('\n\n---\n\n');
-        console.log(chalk.dim('[Kernel] RAG context retrieved.'));
-
-        const systemPrompt = await this.getSystemPrompt();
-        // Inject RAG context into system prompt
-        this.messages[0].content = `${systemPrompt}\n\n[LONG-TERM KNOWLEDGE RETRIEVED:\n${ragContent}\n]`;
+        let systemPrompt = await this.getSystemPrompt();
+        if (needsRag(userPrompt, this.activeModes, legacyKernelCalls)) {
+            const { retrieveContext } = await import('./retriever.js');
+            const ragContext = await retrieveContext(userPrompt, 10);
+            const ragContent = ragContext.map(item => `Source: ${item.source}\nContent: ${item.chunk}`).join('\n\n---\n\n');
+            systemPrompt += `\n\n[LONG-TERM KNOWLEDGE RETRIEVED:\n${ragContent}\n]`;
+            console.log(chalk.dim('[Kernel] RAG context retrieved.'));
+        }
+        this.messages[0].content = systemPrompt;
 
         this.messages.push({ role: 'user', content: userPrompt });
 
