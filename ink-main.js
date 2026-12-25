@@ -53,11 +53,17 @@ function App({ initialMessages }) {
   // Block repeat submissions immediately, before React commits the next render.
   const running = useRef(false);
   const approval = useRef(null);
+  const acceptSelectedRef = useRef(false);
+  function selectApproval(accept) {
+    // Enter can arrive before React renders the arrow key selection.
+    acceptSelectedRef.current = accept;
+    setAcceptSelected(accept);
+  }
   useEffect(() => {
     setApprovalHandler(description => new Promise(resolve => {
       if (approval.current) return resolve(false);
       approval.current = { description, resolve };
-      setAcceptSelected(false);
+      selectApproval(false);
       setPendingAction(approval.current);
     }));
     return () => {
@@ -80,12 +86,12 @@ function App({ initialMessages }) {
     }
     
     if (pendingAction && pendingAction === approval.current) {
-      if (key.leftArrow || key.upArrow) setAcceptSelected(true);
-      else if (key.rightArrow || key.downArrow) setAcceptSelected(false);
+      if (key.leftArrow || key.upArrow) selectApproval(true);
+      else if (key.rightArrow || key.downArrow) selectApproval(false);
       else if (inputChar === 'y' || inputChar === 'n' || key.return) {
         approval.current = null;
         setPendingAction(null);
-        pendingAction.resolve(key.return ? acceptSelected : inputChar === 'y');
+        pendingAction.resolve(key.return ? acceptSelectedRef.current : inputChar === 'y');
       }
       return;
     }
