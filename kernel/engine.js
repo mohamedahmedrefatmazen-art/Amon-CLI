@@ -126,7 +126,17 @@ export class AmonKernel {
             if (message.tool_calls && message.tool_calls.length > 0) {
                 for (const toolCall of message.tool_calls) {
                     const toolName = toolCall.function.name;
-                    const toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+                    let toolArgs;
+                    try {
+                        toolArgs = JSON.parse(toolCall.function.arguments ?? '{}');
+                    } catch (error) {
+                        this.messages.push({
+                            role: 'tool',
+                            tool_call_id: toolCall.id,
+                            content: `Error: tool arguments are not valid JSON: ${error.message}`
+                        });
+                        continue;
+                    }
                     const toolFunc = toolsMap[toolName];
                     const schema = tools.find(tool => tool.function.name === toolName)?.function.parameters;
                     const invalid = argumentError(toolArgs, schema);

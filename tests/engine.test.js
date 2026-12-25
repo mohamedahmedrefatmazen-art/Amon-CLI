@@ -51,6 +51,20 @@ for (const [args, reason] of [
     });
 }
 
+test('returns one tool error for malformed JSON and continues the session', async () => {
+    write.mock.resetCalls();
+    const reply = toolCallReply('write_file_content', {});
+    reply.choices[0].message.tool_calls[0].function.arguments = '{not json';
+    provider = createMockProvider([textReply('core'), reply, textReply('Done')]);
+
+    assert.equal(await new AmonKernel().run('Write a file'), 'Done');
+    const results = provider.calls.at(-1).messages.filter(message => message.role === 'tool');
+    assert.equal(results.length, 1);
+    assert.equal(results[0].tool_call_id, 'call_1');
+    assert.match(results[0].content, /^Error: tool arguments are not valid JSON: .+/);
+    assert.equal(write.mock.callCount(), 0);
+});
+
 test('executes a valid write including empty code', async () => {
     const args = { filePath: 'a.js', code: '' };
     assert.equal(await runCall(args, [textReply('{}')]), 'written');
