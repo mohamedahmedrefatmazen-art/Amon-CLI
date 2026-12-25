@@ -74,39 +74,61 @@ test('fallback skips a failed Groq model until the cooldown expires', async () =
     [first, second, second, first]);
 });
 
-test('only a change between successful answers in the same task warns', async t => {
+test('a task keeps its fallback after cooldown and warns only when it fails', async t => {
   t.after(() => {
     endTask();
     setModelChangeListener(null);
   });
   const changes = [];
   setModelChangeListener((...args) => changes.push(args));
-  const replies = ['a', 'a', 'b', 'b', 'a', 'b', 'a'];
-  create.mock.mockImplementation(createMockProvider(
-    replies.map(model => ({ ...textReply('ok'), model }))
-  ));
-  const request = () => createChatCompletionWithFallback({ messages });
+  const [a, b] = model_list;
+  create.mock.resetCalls();
+  create.mock.mockImplementation(createMockProvider([
+    { ...textReply('fallback'), model: 'alias-one' },
+    { ...textReply('still fallback'), model: 'alias-two' },
+    { ...textReply('recovered'), model: 'alias-two' },
+    textReply('again'),
+  ]));
+  let time = 100;
+  t.after(() => isCoolingDown(b, time + FAILED_MODEL_COOLDOWN_MS));
+  const request = () => createChatCompletionWithFallback({ messages, now: () => time });
+  markModelFailed(a, time);
   beginTask();
   const first = await request();
-  assert.equal(first._amonModel, 'groq:a');
+  assert.equal(first._amonModel, `groq:${b}`);
   assert.equal(first._amonModelWarning, undefined);
-  assert.equal((await request())._amonModelWarning, undefined);
+  time += FAILED_MODEL_COOLDOWN_MS;
+  const second = await request();
+  assert.equal(second._amonModel, first._amonModel);
+  assert.equal(second._amonModelWarning, undefined);
+  assert.deepEqual(changes, []);
+
+  create.mock.mockImplementationOnce(async () => { throw new Error('429'); });
   const changed = await request();
-  assert.equal(changed._amonModel, 'groq:b');
-  const warning = 'Model changed from groq:a to groq:b';
+  const warning = `Model changed from groq:${b} to groq:${a}`;
+  assert.equal(changed._amonModel, `groq:${a}`);
   assert.equal(changed._amonModelWarning, warning);
   assert.equal((await request())._amonModelWarning, undefined);
-  assert.equal((await request())._amonModelWarning, 'Model changed from groq:b to groq:a');
-  beginTask();
-  assert.equal((await request())._amonModelWarning, undefined);
-  endTask();
-  const outside = await request();
-  assert.equal(outside._amonModel, 'groq:a');
-  assert.equal(outside._amonModelWarning, undefined);
-  assert.deepEqual(changes, [
-    [warning, 'groq:a', 'groq:b'],
-    ['Model changed from groq:b to groq:a', 'groq:b', 'groq:a'],
-  ]);
+  assert.deepEqual(changes, [[warning, `groq:${b}`, `groq:${a}`]]);
+  assert.deepEqual(create.mock.calls.map(call => call.arguments[0].model), [b, b, b, a, a]);
+});
+
+test('starting or ending a task resets model preference and warnings', async t => {
+  t.after(endTask);
+  const [a, b] = model_list;
+  create.mock.mockImplementation(createMockProvider(Array(4).fill(textReply('ok'))));
+  let time = 2 * FAILED_MODEL_COOLDOWN_MS;
+  const request = () => createChatCompletionWithFallback({ messages, now: () => time });
+  for (const reset of [beginTask, endTask]) {
+    beginTask();
+    markModelFailed(a, time);
+    assert.equal((await request())._amonModel, `groq:${b}`);
+    time += FAILED_MODEL_COOLDOWN_MS;
+    reset();
+    const result = await request();
+    assert.equal(result._amonModel, `groq:${a}`);
+    assert.equal(result._amonModelWarning, undefined);
+  }
 });
 
 test('exhaustion reports the last model and status without the configured key', async () => {

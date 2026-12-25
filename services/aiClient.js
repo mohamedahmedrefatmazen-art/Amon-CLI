@@ -60,7 +60,6 @@ export const kimi_model_list = [
 
 // Runtime forced model (set by the model selector UI)
 let forcedModel = null;
-let lastSuccessfulModel = null; // Cache last successful model
 export const FAILED_MODEL_COOLDOWN_MS = 3 * 60_000;
 const failedModels = new Map();
 
@@ -204,12 +203,12 @@ export function setModelChangeListener(fn) {
 }
 
 function answered(task, res, provider, model) {
-    const current = provider + ':' + (res.model || model);
+    const current = provider + ':' + model;
     const result = { ...res, _amonModel: current };
     if (!task || task !== activeTask) return result;
 
-    const previous = task.model;
-    task.model = current;
+    const previous = task.model?.id;
+    task.model = { provider, name: model, id: current };
     if (previous && previous !== current) {
         result._amonModelWarning = 'Model changed from ' + previous + ' to ' + current;
         try {
@@ -245,27 +244,6 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
         lastError = clients.redact(prefix + message + ' (' + provider + ':' + model + ')');
     }
 
-    // Attempt last successful model
-    if (lastSuccessfulModel) {
-        console.log(chalk.dim(`[AIClient] Trying last successful model: ${lastSuccessfulModel.provider}:${lastSuccessfulModel.model}`));
-        try {
-            let res;
-            if (lastSuccessfulModel.provider === 'groq') res = await groq.chat.completions.create({ messages: prunedMessages, tools, model: lastSuccessfulModel.model }, { signal });
-            else if (lastSuccessfulModel.provider === 'openrouter') res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: lastSuccessfulModel.model }, { signal });
-            else if (lastSuccessfulModel.provider === 'anthropic') res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, lastSuccessfulModel.model, signal);
-            else if (lastSuccessfulModel.provider === 'gemini') res = await callGemini({ messages: prunedMessages, tools }, geminiKey, lastSuccessfulModel.model, signal);
-            else if (lastSuccessfulModel.provider === 'deepseek') res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model: lastSuccessfulModel.model }, { signal });
-            else if (lastSuccessfulModel.provider === 'kimi') res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model: lastSuccessfulModel.model }, { signal });
-            else if (lastSuccessfulModel.provider === 'ollama') res = await callOllama(prunedMessages, lastSuccessfulModel.model);
-            
-            if (res) return answered(task, res, lastSuccessfulModel.provider, lastSuccessfulModel.model);
-        } catch (e) {
-            console.log(chalk.dim(`[AIClient] Cached model ${lastSuccessfulModel.provider} failed.`));
-            rememberFailure(e, lastSuccessfulModel.provider, lastSuccessfulModel.model);
-            lastSuccessfulModel = null;
-        }
-    }
-
     if (!groq && !openrouter && !anthropic && !geminiKey && !deepseek && !kimi && !ollama) {
         console.log(chalk.yellow('No API keys configured.'));
         return {
@@ -275,10 +253,12 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
         };
     }
 
-    // If the user selected a specific model, use it exclusively (no fallback)
-    if (forcedModel) {
-        const { provider, name } = forcedModel;
-        console.log(chalk.cyan(`Using selected model: ${provider}:${name}`));
+    // Explicit selection takes precedence over the task's last successful request.
+    const selected = forcedModel;
+    const preferred = selected ?? task?.model;
+    if (preferred && (selected || !isCoolingDown(preferred.name, now()))) {
+        const { provider, name } = preferred;
+        if (selected) console.log(chalk.cyan(`Using selected model: ${provider}:${name}`));
         try {
             if (provider === 'groq') {
                 if (!groq) throw new Error('Groq client is not initialized.');
@@ -325,11 +305,13 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
             }
             throw new Error(`Provider "${provider}" is not recognized.`);
         } catch (error) {
-            // Clear the forced model so subsequent messages fall back to the automatic chain
             rememberFailure(error, provider, name);
-            console.log(chalk.yellow('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...'));
-            forcedModel = null;
-            // Fall through to the automatic fallback chain below
+            if (selected) {
+                console.log(chalk.yellow('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...'));
+                forcedModel = null;
+            } else {
+                markModelFailed(name, now());
+            }
         }
     }
 
