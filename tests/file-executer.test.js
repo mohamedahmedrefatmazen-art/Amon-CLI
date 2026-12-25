@@ -264,6 +264,73 @@ test('blueprint placeholders preserve nested file contents', async t => {
   assert.equal(await readFromDisk('tree/README', 'utf8'), 'hello');
 });
 
+test('pre-aborted writes skip approval and parent creation', async t => {
+  const prompt = t.mock.method(approval, 'requestApproval', () => true);
+  const result = await writeFileContentToDisk({ filePath: 'cancelled/x', code: 'x' }, { signal: AbortSignal.abort() });
+  assert.equal(result, 'Cancelled by user.');
+  assert.equal(prompt.mock.callCount(), 0);
+  assert.equal(existsSync('cancelled'), false);
+});
+
+test('abort during the second approval stops a batch even if approval arrives late', async t => {
+  const controller = new AbortController();
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const prompt = t.mock.method(approval, 'requestApproval', () => true);
+  prompt.mock.mockImplementationOnce(() => {
+    started.resolve();
+    return pending.promise;
+  }, 1);
+  const batch = modifyProjectStructure({ actions: [
+    { type: 'create_file', path: 'before.txt', content: 'ok' },
+    { type: 'rename', path: 'before.txt', newPath: 'after.txt' },
+    { type: 'create_file', path: 'third.txt' },
+  ] }, { signal: controller.signal });
+  await started.promise;
+  controller.abort();
+  assert.equal(await batch, 'Cancelled by user.\nCreated file: before.txt');
+  pending.resolve(true);
+  assert.equal(await readFromDisk('before.txt', 'utf8'), 'ok');
+  assert.equal(prompt.mock.callCount(), 2);
+  assert.equal(existsSync('after.txt'), false);
+  assert.equal(existsSync('third.txt'), false);
+});
+
+test('blueprints report a missing folder after mkdir', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  mkdirSync('lost-folder');
+  t.mock.method(fs, 'mkdir', async () => {});
+  const result = await buildProjectFromBlueprint({ projectName: 'lost-folder', directories: ['missing'] });
+  assert.match(result, /^Error:.*missing/);
+});
+
+test('blueprints verify EEXIST placeholders and reject files at directory paths', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  mkdirSync('collision/folder', { recursive: true });
+  await writeFile('collision/file', 'keep');
+  assert.match(await buildProjectFromBlueprint({ projectName: 'collision', directories: ['file'] }), /^Error:.*file/);
+  t.mock.method(fs, 'writeFile', async () => { throw Object.assign(new Error('exists'), { code: 'EEXIST' }); });
+  assert.match(await buildProjectFromBlueprint({ projectName: 'collision', files: ['folder'] }), /^Error:.*Expected a file/);
+});
+
+test('project builders stop between parent mkdir and file write', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  const mkdir = fs.mkdir;
+  let controller;
+  t.mock.method(fs, 'mkdir', async (target, options) => {
+    const created = await mkdir(target, options);
+    if (path.basename(target) === 'parent') controller.abort();
+    return created;
+  });
+  for (const build of [createProjectSkeleton, buildProjectFromBlueprint]) {
+    controller = new AbortController();
+    const result = await build({ projectName: build.name, files: ['parent/x', 'y'] }, project, { signal: controller.signal });
+    assert.match(result, /^Cancelled by user\.[\s\S]*parent/);
+    assert.equal(existsSync(path.join(build.name, 'parent/x')), false);
+    assert.equal(existsSync(path.join(build.name, 'y')), false);
+  }
+});
+
 test('createProjectSkeleton creates approved folders and placeholders on disk', async t => {
   t.mock.method(approval, 'requestApproval', () => true);
   const result = await createProjectSkeleton({

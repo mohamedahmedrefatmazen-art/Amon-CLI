@@ -14,9 +14,10 @@ async function resolveProjectRoot(outputRootDir, name) {
 }
 
 // Resolve the entire tree before prompting so a bad last entry leaves no partial project.
-async function planBlueprint(blueprint, projectPath) {
+async function planBlueprint(blueprint, projectPath, signal) {
   const entries = [];
   async function visit(item, parent) {
+    if (signal?.aborted) return cancelled();
     if (!item?.name) return;
     const { resolved, error } = await resolveInsideProject(item.name, projectPath, parent);
     if (error) return error;
@@ -33,6 +34,7 @@ async function planBlueprint(blueprint, projectPath) {
     if (error) return { error };
   }
   for (const file of blueprint.files ?? []) {
+    if (signal?.aborted) return { error: cancelled() };
     const placeholder = typeof file === 'string';
     const name = placeholder ? file : file?.path;
     if (!name) continue;
@@ -43,47 +45,84 @@ async function planBlueprint(blueprint, projectPath) {
   return { entries };
 }
 
+function cancelled(results = []) {
+  return ['Cancelled by user.', ...results].join('\n');
+}
+
+// The approval UI may settle after the kernel has already stopped.
+async function approve(description, signal) {
+  if (!signal) return requestApproval(description);
+  if (signal.aborted) return false;
+  const { promise, resolve } = Promise.withResolvers();
+  const stop = () => resolve(false);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await Promise.race([promise, requestApproval(description)]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 // Core file writing logic
-export async function buildProjectFromBlueprint(blueprint, outputRootDir = process.cwd()) {
+export async function buildProjectFromBlueprint(blueprint, outputRootDir = process.cwd(), { signal } = {}) {
+  if (signal?.aborted) return cancelled();
   const projectFolderName = blueprint.projectName || 'generated-app';
   const { resolved: projectPath, error } = await resolveProjectRoot(outputRootDir, projectFolderName);
   if (error) return error;
-  const plan = await planBlueprint(blueprint, projectPath);
+  const plan = await planBlueprint(blueprint, projectPath, signal);
   if (plan.error) return plan.error;
 
   console.log(`\n Executing Tool: Building files at ${projectPath}`);
   
-  const approved = await requestApproval(`Build project structure at ${projectPath}`);
+  const approved = await approve(`Build project structure at ${projectPath}`, signal);
+  if (signal?.aborted) return cancelled();
   if (!approved) {
     return "Action refused by user.";
   }
 
-  // Create the project root folder
-  await fs.mkdir(projectPath, { recursive: true });
-
-  for (const { type, target, content, placeholder } of plan.entries) {
-    if (type === 'directory') {
-      await fs.mkdir(target, { recursive: true });
-      console.log(`Created Directory: ${path.relative(projectPath, target)}`);
-    } else if (type === 'file') {
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      try {
-        // A placeholder must preserve code already written by the nested tree.
-        await fs.writeFile(target, content, { flag: placeholder ? 'wx' : 'w' });
-      } catch (error) {
-        if (placeholder && error.code === 'EEXIST') continue;
-        throw error;
-      }
-      try {
-        const expected = Buffer.byteLength(content);
-        const { size } = await verifyCreated(target, 'file');
-        if (size !== expected) return `Error: expected ${expected} bytes in ${target}, found ${size}.`;
-      } catch (error) {
-        return `Error: could not verify ${target}: ${error.message}`;
-      }
-      console.log(`Written File: ${path.relative(projectPath, target)}`);
-    }
+  const results = [];
+  async function ensureDirectory(target) {
+    if (signal?.aborted) return;
+    const created = await fs.mkdir(target, { recursive: true });
+    if (created) results.push(`Created directory: ${target}`);
+    if (!signal?.aborted) await verifyCreated(target, 'directory');
   }
+
+  let current = projectPath;
+  try {
+    await ensureDirectory(projectPath);
+    for (const { type, target, content, placeholder } of plan.entries) {
+      if (signal?.aborted) return cancelled(results);
+      current = target;
+      if (type === 'directory') {
+        await ensureDirectory(target);
+        if (signal?.aborted) return cancelled(results);
+        console.log(`Created Directory: ${path.relative(projectPath, target)}`);
+      } else if (type === 'file') {
+        await ensureDirectory(path.dirname(target));
+        if (signal?.aborted) return cancelled(results);
+        let existing = false;
+        try {
+          await fs.writeFile(target, content, { flag: placeholder ? 'wx' : 'w' });
+          results.push(`Written file: ${target}`);
+        } catch (error) {
+          if (!placeholder || error.code !== 'EEXIST') throw error;
+          existing = true;
+        }
+        if (signal?.aborted) return cancelled(results);
+        const { size } = await verifyCreated(target, 'file');
+        if (signal?.aborted) return cancelled(results);
+        // Existing placeholders can contain code written by the nested tree.
+        const expected = Buffer.byteLength(content);
+        if (!existing && size !== expected) return `Error: expected ${expected} bytes in ${target}, found ${size}.`;
+        if (!existing) console.log(`Written File: ${path.relative(projectPath, target)}`);
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) return cancelled(results);
+    return `Error: could not verify ${current}: ${error.message}`;
+  }
+  if (signal?.aborted) return cancelled(results);
 
   return `Successfully generated project "${projectFolderName}" with all files and folders written to disk.`;
 }
@@ -112,8 +151,8 @@ const FileTreeItemLevel1 = z.object({
 
 // LangChain Tool Declaration for the ReAct Agent
 export const buildProjectTool = tool(
-  async ({ blueprint }) => {
-    return await buildProjectFromBlueprint(blueprint);
+  async ({ blueprint }, ctx) => {
+    return await buildProjectFromBlueprint(blueprint, undefined, ctx);
   },
   {
     name: "build_project_structure",
@@ -153,22 +192,29 @@ export async function resolveInsideProject(input, root = currentProjectPath, bas
   return { resolved };
 }
 
-export async function createDirectory({ dirPath } = {}) {
+export async function createDirectory({ dirPath } = {}, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
   if (typeof dirPath !== 'string' || !dirPath.trim()) return 'Error: dirPath must be a non-empty string.';
   try {
     const { resolved, error } = await resolveInsideProject(dirPath);
     if (error) return error;
-    if (!await requestApproval(`Create folder ${dirPath}`)) return "Action refused by user.";
+    const approved = await approve(`Create folder ${dirPath}`, signal);
+    if (signal?.aborted) return cancelled();
+    if (!approved) return "Action refused by user.";
     await fs.mkdir(resolved, { recursive: true });
+    if (signal?.aborted) return cancelled(['Created folder ' + dirPath]);
     await verifyCreated(resolved, 'directory');
+    if (signal?.aborted) return cancelled(['Created folder ' + dirPath]);
     return `Created folder ${dirPath}.`;
   } catch (error) {
+    if (signal?.aborted) return cancelled();
     return `Error: could not create or verify ${dirPath}: ${error.message}`;
   }
 }
 
 // handle a new ui shape uing ink instead of static consoles
-export async function writeFileContentToDisk(args) {
+export async function writeFileContentToDisk(args, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
   const { filePath, code } = args ?? {};
   if (typeof filePath !== 'string' || !filePath.trim()) return 'Error: filePath must be a non-empty string.';
   if (typeof code !== 'string') return 'Error: code must be a string.';
@@ -176,13 +222,19 @@ export async function writeFileContentToDisk(args) {
   if (error) return error;
   try {
     const expected = Buffer.byteLength(code);
-    if (!await requestApproval(`Write ${filePath} (${expected} bytes)`)) return "Action refused by user.";
-    await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+    const approved = await approve(`Write ${filePath} (${expected} bytes)`, signal);
+    if (signal?.aborted) return cancelled();
+    if (!approved) return "Action refused by user.";
+    const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+    if (signal?.aborted) return cancelled(parent ? [`Created directory: ${parent}`] : []);
     await fs.writeFile(fullFilePath, code, "utf-8");
+    if (signal?.aborted) return cancelled(['Written file: ' + filePath]);
     const { size } = await verifyCreated(fullFilePath, 'file');
+    if (signal?.aborted) return cancelled(['Written file: ' + filePath]);
     if (size !== expected) return `Error: expected ${expected} bytes in ${filePath}, found ${size}.`;
     return `Successfully wrote ${filePath} (${size} bytes).`;
   } catch (error) {
+    if (signal?.aborted) return cancelled();
     return `Error: could not write or verify ${filePath}: ${error.message}`;
   }
 }
@@ -345,7 +397,8 @@ export async function archiveCurrentSession() {
         console.log(chalk.yellow(`Could not archive previous session: ${error.message}`));
     }
 } 
-export async function modifyProjectStructure({ actions }) {
+export async function modifyProjectStructure({ actions }, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
   async function resolveAction(action) {
     const source = await resolveInsideProject(action.path);
     if (source.error) return source;
@@ -355,31 +408,39 @@ export async function modifyProjectStructure({ actions }) {
   }
 
   for (const action of actions) {
+    if (signal?.aborted) return cancelled();
     const { error } = await resolveAction(action);
     if (error) return error;
   }
 
   const results = [];
   for (const action of actions) {
-    const approved = await requestApproval(action.type === 'rename'
+    if (signal?.aborted) return cancelled(results);
+    const approved = await approve(action.type === 'rename'
       ? `Rename ${action.path} -> ${action.newPath}`
-      : `Modify project: ${action.type} on ${action.path}`);
+      : `Modify project: ${action.type} on ${action.path}`, signal);
+    if (signal?.aborted) return cancelled(results);
     if (!approved) {
       return [`Action refused by user: ${action.type} ${action.path}`, ...results].join('\n');
     }
     // A prior rename can move a junction into a previously safe path.
     const { fullPath, newFullPath, error } = await resolveAction(action);
+    if (signal?.aborted) return cancelled(results);
     if (error) return error;
     try {
       switch (action.type) {
-        case 'create_file':
-          await fs.mkdir(path.dirname(fullPath), { recursive: true });
+        case 'create_file': {
+          const parent = await fs.mkdir(path.dirname(fullPath), { recursive: true });
+          if (signal?.aborted) return cancelled(parent ? [...results, `Created directory: ${parent}`] : results);
           await fs.writeFile(fullPath, action.content || '', 'utf-8');
+          if (signal?.aborted) return cancelled([...results, `Created file: ${action.path}`]);
           await verifyCreated(fullPath, 'file');
           results.push(`Created file: ${action.path}`);
           break;
+        }
         case 'create_directory':
           await fs.mkdir(fullPath, { recursive: true });
+          if (signal?.aborted) return cancelled([...results, `Created directory: ${action.path}`]);
           await verifyCreated(fullPath, 'directory');
           results.push(`Created directory: ${action.path}`);
           break;
@@ -400,14 +461,16 @@ export async function modifyProjectStructure({ actions }) {
       results.push(`Error performing ${action.type} on ${action.path}: ${error.message}`);
     }
   }
-  return results.join('\n');
+  return signal?.aborted ? cancelled(results) : results.join('\n');
 }
-export async function createProjectSkeleton({ projectName, directories = [], files = [] }, outputRootDir = PROJECT_ROOT) {
+export async function createProjectSkeleton({ projectName, directories = [], files = [] }, outputRootDir = PROJECT_ROOT, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
   const projectFolderName = projectName || "generated-app";
   const { resolved: projectPath, error } = await resolveProjectRoot(outputRootDir, projectFolderName);
   if (error) return error;
   const targets = new Map([['', projectPath]]);
   for (const entry of [...directories, ...files]) {
+    if (signal?.aborted) return cancelled();
     const result = await resolveInsideProject(entry, projectPath);
     if (result.error) return result.error;
     targets.set(entry, result.resolved);
@@ -416,42 +479,55 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
   // Check if it already exists
   try {
     await fs.access(projectPath);
+    if (signal?.aborted) return cancelled();
     console.log(chalk.red(`\n Project directory "${projectPath}" already exists.`));
     return `Error: Project directory "${projectPath}" already exists. Please use incremental modification tools instead.`;
   } catch (error) {
     // Directory doesn't exist, proceed.
   }
 
-  const approved = await requestApproval(`Create project skeleton at ${projectPath}`);
+  const approved = await approve(`Create project skeleton at ${projectPath}`, signal);
+  if (signal?.aborted) return cancelled();
   if (!approved) {
     return "Action refused by user.";
   }
 
   console.log(`\n Creating skeleton at ${projectPath}`);
+  const results = [];
   const errors = [];
   for (const dir of ['', ...directories]) {
+    if (signal?.aborted) return cancelled(results);
     const target = targets.get(dir);
     try {
       await fs.mkdir(target, { recursive: true });
+      results.push(`Created directory: ${target}`);
+      if (signal?.aborted) return cancelled(results);
       await verifyCreated(target, 'directory');
       if (dir) console.log(`Created Directory: ${dir}`);
     } catch (error) {
+      if (signal?.aborted) return cancelled(results);
       errors.push(`Error creating directory ${target}: ${error.message}`);
       if (!dir) return errors.join('\n');
     }
   }
 
   for (const file of files) {
+    if (signal?.aborted) return cancelled(results);
     const fullFilePath = targets.get(file);
     try {
-      await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+      const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
+      if (parent) results.push(`Created directory: ${parent}`);
+      if (signal?.aborted) return cancelled(results);
       await fs.writeFile(fullFilePath, "", "utf-8");
+      results.push(`Created file: ${file}`);
+      if (signal?.aborted) return cancelled(results);
       await verifyCreated(fullFilePath, 'file');
       console.log(`Created Empty File: ${file}`);
     } catch (error) {
       errors.push(`Error creating file ${file}: ${error.message}`);
     }
   }
+  if (signal?.aborted) return cancelled(results);
   if (errors.length) return errors.join('\n');
 
   // Remember the root so write_file_content can find it later.
