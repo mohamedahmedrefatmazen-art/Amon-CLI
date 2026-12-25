@@ -7,10 +7,49 @@ import { APP_DATA_DIR, PROJECT_ROOT } from "../config.js";
 import { requestApproval } from "./approvalGate.js";
 import boxen from 'boxen';
 
+async function resolveProjectRoot(outputRootDir, name) {
+  const root = await resolveInsideProject(outputRootDir);
+  if (root.error) return root;
+  return resolveInsideProject(name, root.resolved);
+}
+
+// Resolve the entire tree before prompting so a bad last entry leaves no partial project.
+async function planBlueprint(blueprint, projectPath) {
+  const entries = [];
+  async function visit(item, parent) {
+    if (!item?.name) return;
+    const { resolved, error } = await resolveInsideProject(item.name, projectPath, parent);
+    if (error) return error;
+    entries.push({ type: item.type, target: resolved, content: item.code || item.content || '' });
+    if (item.type === 'directory' && Array.isArray(item.contents)) {
+      for (const child of item.contents) {
+        const failure = await visit(child, resolved);
+        if (failure) return failure;
+      }
+    }
+  }
+  for (const item of blueprint.directories ?? []) {
+    const error = await visit(typeof item === 'string' ? { name: item, type: 'directory' } : item, projectPath);
+    if (error) return { error };
+  }
+  for (const file of blueprint.files ?? []) {
+    const placeholder = typeof file === 'string';
+    const name = placeholder ? file : file?.path;
+    if (!name) continue;
+    const { resolved, error } = await resolveInsideProject(name, projectPath);
+    if (error) return { error };
+    entries.push({ type: 'file', target: resolved, placeholder, content: file.content || file.code || '' });
+  }
+  return { entries };
+}
+
 // Core file writing logic
 export async function buildProjectFromBlueprint(blueprint, outputRootDir = process.cwd()) {
   const projectFolderName = blueprint.projectName || 'generated-app';
-  const projectPath = path.join(outputRootDir, projectFolderName);
+  const { resolved: projectPath, error } = await resolveProjectRoot(outputRootDir, projectFolderName);
+  if (error) return error;
+  const plan = await planBlueprint(blueprint, projectPath);
+  if (plan.error) return plan.error;
 
   console.log(`\n Executing Tool: Building files at ${projectPath}`);
   
@@ -22,62 +61,20 @@ export async function buildProjectFromBlueprint(blueprint, outputRootDir = proce
   // Create the project root folder
   await fs.mkdir(projectPath, { recursive: true });
 
-  // Recursive function to process the nested structure
-  async function processItem(item, currentPath) {
-    if (!item || !item.name) return;
-
-    const itemPath = path.join(currentPath, item.name);
-
-    if (item.type === 'directory') {
-      await fs.mkdir(itemPath, { recursive: true });
-      console.log(`Created Directory: ${path.relative(projectPath, itemPath)}`);
-
-      if (Array.isArray(item.contents)) {
-        for (const subItem of item.contents) {
-          await processItem(subItem, itemPath);
-        }
+  for (const { type, target, content, placeholder } of plan.entries) {
+    if (type === 'directory') {
+      await fs.mkdir(target, { recursive: true });
+      console.log(`Created Directory: ${path.relative(projectPath, target)}`);
+    } else if (type === 'file') {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      try {
+        // A placeholder must preserve code already written by the nested tree.
+        await fs.writeFile(target, content, { flag: placeholder ? 'wx' : 'w' });
+      } catch (error) {
+        if (placeholder && error.code === 'EEXIST') continue;
+        throw error;
       }
-    } else if (item.type === 'file') {
-      await fs.mkdir(path.dirname(itemPath), { recursive: true });
-      await fs.writeFile(itemPath, item.code || item.content || '', 'utf-8');
-      console.log(` Written File: ${path.relative(projectPath, itemPath)}`);
-    }
-  }
-
-  // Process the directories array (which holds the root-level files and folders in nested/tree structure)
-  if (Array.isArray(blueprint.directories)) {
-    for (const item of blueprint.directories) {
-      if (typeof item === 'string') {
-        const fullDirPath = path.join(projectPath, item);
-        await fs.mkdir(fullDirPath, { recursive: true });
-        console.log(`Created Directory (flat): ${item}`);
-      } else {
-        await processItem(item, projectPath);
-      }
-    }
-  }
-
-  // Process the files array
-  if (Array.isArray(blueprint.files)) {
-    for (const file of blueprint.files) {
-      if (typeof file === 'object' && file !== null && file.path) {
-        const fullFilePath = path.join(projectPath, file.path);
-        await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
-        await fs.writeFile(fullFilePath, file.content || file.code || '', 'utf-8');
-        console.log(`Written File (flat): ${file.path}`);
-      } else if (typeof file === 'string') {
-        // If it's just a string path (e.g. from the nested schema list of files),
-        // we check if it was already created during the directories traversal.
-        // If not, we create an empty file.
-        const fullFilePath = path.join(projectPath, file);
-        try {
-          await fs.access(fullFilePath);
-        } catch {
-          await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
-          await fs.writeFile(fullFilePath, '', 'utf-8');
-          console.log(`  📄 Written Empty File: ${file}`);
-        }
-      }
+      console.log(`Written File: ${path.relative(projectPath, target)}`);
     }
   }
 
@@ -125,18 +122,18 @@ export const buildProjectTool = tool(
 );
 let currentProjectPath = process.cwd();
 
-async function resolveInsideProject(input) {
-  const resolved = path.resolve(currentProjectPath, input);
+async function resolveInsideProject(input, root = currentProjectPath, base = root) {
+  const resolved = path.resolve(base, input);
   // path.relative uses case-insensitive comparisons on Windows and returns
   // an absolute path when the destination is on another drive.
-  const relative = path.relative(currentProjectPath, resolved);
+  const relative = path.relative(root, resolved);
   const rejected = { error: `Error: path "${input}" is outside the project folder.` };
   if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
     return rejected;
   }
 
   // Do not follow symlinks or junctions, including dangling write targets.
-  let current = currentProjectPath;
+  let current = root;
   for (const part of relative.split(path.sep)) {
     current = path.join(current, part);
     try {
@@ -147,6 +144,20 @@ async function resolveInsideProject(input) {
     }
   }
   return { resolved };
+}
+
+export async function createDirectory({ dirPath } = {}) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) return 'Error: dirPath must be a non-empty string.';
+  try {
+    const { resolved, error } = await resolveInsideProject(dirPath);
+    if (error) return error;
+    if (!await requestApproval(`Create folder ${dirPath}`)) return "Action refused by user.";
+    await fs.mkdir(resolved, { recursive: true });
+    await verifyCreated(resolved, 'directory');
+    return `Created folder ${dirPath}.`;
+  } catch (error) {
+    return `Error: could not create or verify ${dirPath}: ${error.message}`;
+  }
 }
 
 // handle a new ui shape uing ink instead of static consoles
@@ -377,7 +388,14 @@ export async function modifyProjectStructure({ actions }) {
 }
 export async function createProjectSkeleton({ projectName, directories = [], files = [] }, outputRootDir = PROJECT_ROOT) {
   const projectFolderName = projectName || "generated-app";
-  const projectPath = path.join(outputRootDir, projectFolderName);
+  const { resolved: projectPath, error } = await resolveProjectRoot(outputRootDir, projectFolderName);
+  if (error) return error;
+  const targets = new Map([['', projectPath]]);
+  for (const entry of [...directories, ...files]) {
+    const result = await resolveInsideProject(entry, projectPath);
+    if (result.error) return result.error;
+    targets.set(entry, result.resolved);
+  }
 
   // Check if it already exists
   try {
@@ -396,7 +414,7 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
   console.log(`\n Creating skeleton at ${projectPath}`);
   const errors = [];
   for (const dir of ['', ...directories]) {
-    const target = path.join(projectPath, dir);
+    const target = targets.get(dir);
     try {
       await fs.mkdir(target, { recursive: true });
       await verifyCreated(target, 'directory');
@@ -408,7 +426,7 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
   }
 
   for (const file of files) {
-    const fullFilePath = path.join(projectPath, file);
+    const fullFilePath = targets.get(file);
     try {
       await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
       await fs.writeFile(fullFilePath, "", "utf-8");

@@ -10,7 +10,7 @@ const originalCwd = process.cwd();
 const tempDir = makeTempDir();
 const project = path.join(tempDir, 'project');
 const approval = { requestApproval: () => assert.fail('Unexpected approval request') };
-let createProjectSkeleton;
+let createProjectSkeleton, createDirectory, buildProjectFromBlueprint;
 let readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure;
 
 before(async () => {
@@ -19,7 +19,7 @@ before(async () => {
   mock.module('../services/approvalGate.js', {
     exports: { requestApproval: (...args) => approval.requestApproval(...args) },
   });
-  ({ readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure, createProjectSkeleton }
+  ({ readFile, writeFileContentToDisk, readFolder, listFiles, listProjectStructure, modifyProjectStructure, createProjectSkeleton, createDirectory, buildProjectFromBlueprint }
     = await import('../services/file-executer.js'));
 });
 
@@ -140,6 +140,68 @@ test('structure tools report missing files after a silent write failure', async 
   const result = await createProjectSkeleton({ projectName: 'partial', files: ['one', 'two'] }, project);
   assert.match(result, /^Error creating file one/);
   assert.match(result, /Error creating file two/);
+});
+
+test('createDirectory creates exactly the approved empty folder', async t => {
+  const prompt = t.mock.method(approval, 'requestApproval', () => true);
+  const before = await fs.readdir(project);
+  assert.equal(await createDirectory({ dirPath: 'photos' }), 'Created folder photos.');
+  assert.deepEqual(prompt.mock.calls.map(call => call.arguments), [['Create folder photos']]);
+  assert.deepEqual(await fs.readdir('photos'), []);
+  assert.deepEqual((await fs.readdir(project)).sort(), [...before, 'photos'].sort());
+});
+
+test('createDirectory respects refusal without creating parents', async t => {
+  t.mock.method(approval, 'requestApproval', () => false);
+  assert.equal(await createDirectory({ dirPath: 'declined/photos' }), 'Action refused by user.');
+  assert.equal(existsSync('declined'), false);
+});
+
+test('createDirectory rejects traversal before approval', async () => {
+  assert.match(await createDirectory({ dirPath: '../outside' }), /outside the project folder/);
+  assert.equal(existsSync(path.join(tempDir, 'outside')), false);
+});
+
+test('createDirectory verifies the folder after mkdir', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  t.mock.method(fs, 'mkdir', async () => {});
+  assert.match(await createDirectory({ dirPath: 'missing-folder' }), /^Error:/);
+});
+
+for (const build of [createSkeleton, buildBlueprint]) {
+  test(build.name + ' rejects escaping roots and entries before approval or writes', async () => {
+    for (const args of [
+      { projectName: '../outside' },
+      { projectName: 'unsafe', directories: ['valid', '../../x'] },
+      { projectName: 'unsafe', files: ['../sibling'] },
+    ]) {
+      assert.match(await build(args), /outside the project folder/);
+    }
+    for (const target of ['../outside', '../x', 'unsafe', 'sibling']) assert.equal(existsSync(target), false);
+  });
+}
+
+function createSkeleton(args) { return createProjectSkeleton(args); }
+function buildBlueprint(args) { return buildProjectFromBlueprint(args); }
+
+test('blueprints guard nested paths and flat file objects', async () => {
+  const directories = [{ type: 'directory', name: 'src', contents: [{ type: 'file', name: '../../escape' }] }];
+  assert.match(await buildProjectFromBlueprint({ projectName: 'unsafe', directories }), /outside the project folder/);
+  assert.match(await buildProjectFromBlueprint({ projectName: 'unsafe', files: [{ path: '../escape' }] }),
+    /outside the project folder/);
+  assert.equal(existsSync('unsafe'), false);
+  assert.equal(existsSync('escape'), false);
+});
+
+test('blueprint placeholders preserve nested file contents', async t => {
+  t.mock.method(approval, 'requestApproval', () => true);
+  await buildProjectFromBlueprint({
+    projectName: 'tree',
+    directories: [{ type: 'directory', name: 'src', contents: [{ type: 'file', name: 'index.js', code: 'abc' }] }],
+    files: ['src/index.js', { path: 'README', content: 'hello' }],
+  });
+  assert.equal(await readFromDisk('tree/src/index.js', 'utf8'), 'abc');
+  assert.equal(await readFromDisk('tree/README', 'utf8'), 'hello');
 });
 
 test('createProjectSkeleton creates approved folders and placeholders on disk', async t => {

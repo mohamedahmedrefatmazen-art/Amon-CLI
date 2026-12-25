@@ -30,7 +30,7 @@ const expected = {
     'list_project_structure', 'read_file', 'read_folder',
   ],
   project: [
-    'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
+    'create_directory', 'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
   ],
   figma: ['read_figma_design'],
   dga: ['apply_dga_skill', 'apply_dga_standard', 'generate_dga_component'],
@@ -57,9 +57,9 @@ test('core and project expose exactly their combined tools', () => {
   assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to all 17 tools across the six modes', () => {
+test('getTools defaults to all 18 tools across the six modes', () => {
   const names = Object.keys(getTools()).sort();
-  assert.equal(names.length, 17);
+  assert.equal(names.length, 18);
   assert.deepEqual(names, Object.values(expected).flat().sort());
 });
 
@@ -84,6 +84,7 @@ test('every tool returned by getTools has a real JSON schema with required', () 
     }
     schemas[name] = parameters;
   }
+  assert.deepEqual(schemas.create_directory.required, ['dirPath']);
   assert.deepEqual(schemas.write_file_content.required, ['filePath', 'code']);
   assert.deepEqual(schemas.read_file.required, ['filePath']);
   assert.deepEqual(schemas.execute_terminal_command.required, ['command']);

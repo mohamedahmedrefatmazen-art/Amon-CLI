@@ -1,3 +1,18 @@
+export const createDirectoryTool = {
+    type: 'function',
+    function: {
+        name: 'create_directory',
+        description: 'Use this to create a folder, including an empty folder and any missing parent folders.',
+        parameters: {
+            type: 'object',
+            properties: {
+                dirPath: { type: 'string', description: 'Folder path relative to the project root.' },
+            },
+            required: ['dirPath'],
+        },
+    },
+};
+
 // --- Tool 1: skeleton only, NO code anywhere in this schema ---
 // This tool's entire job is to plan folder/file PATHS for a NEW project. 
 // Do not use this tool on an existing project.
@@ -8,7 +23,7 @@ export const generateFileTreeStructure = [
             name: 'generate_project_structure',
             description:
                 'Creates the empty skeleton of a NEW project: its directories and file paths only, with NO code content. ' +
-                'Call this ONLY when starting a brand new project. After this succeeds, you will call write_file_content ' +
+                'Use ONLY for scaffolding a whole new project. For folders use create_directory. After this succeeds, you will call write_file_content ' +
                 'once for EACH file listed here, to actually write that file\'s real code. ' +
                 'Do not use this for existing projects. For existing projects, just use modify_file or write_file_content directly.',
             parameters: {

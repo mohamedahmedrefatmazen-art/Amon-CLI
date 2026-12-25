@@ -1,5 +1,5 @@
 import * as schemas from '../ai/schemas.js';
-import { createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, readFile, readFolder, modifyProjectStructure } from '../services/file-executer.js';
+import { createDirectory, createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, readFile, readFolder, modifyProjectStructure } from '../services/file-executer.js';
 import { executeCommand } from '../services/commandExecutor.js';
 import { readFigmaDesign } from '../services/figmaClient.js';
 import { applyDgaStandard } from '../services/dgaApply.js';
@@ -51,6 +51,7 @@ const toolSets = {
         list_folder: (args) => readFolder({ folderPath: args.folderPath }),
     },
     project: {
+        create_directory: createDirectory,
         generate_project_structure: (args) => createProjectSkeleton(args),
         write_file_content: (args) => writeFileContentToDisk(args),
         modify_file: (args) => writeFileContentToDisk(args),
