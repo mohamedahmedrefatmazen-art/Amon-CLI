@@ -125,7 +125,10 @@ export function pruneContext(messages, maxMessages = 20) {
     if (messages.length <= maxMessages) return messages;
 
     const systemMessage = messages[0];
-    const recentMessages = messages.slice(-maxMessages + 1);
+    let start = Math.max(1, messages.length - maxMessages + 1);
+    // The limit is soft: include the entire exchange if the cut lands on a result.
+    while (start > 1 && messages[start]?.role === 'tool') start--;
+    const recentMessages = messages.slice(start);
 
     return [systemMessage, ...recentMessages];
 }
