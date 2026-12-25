@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
 import { makeTempDir, removeTempDir } from './helpers/tmp.js';
@@ -41,4 +42,27 @@ test('an approved command returns the Node version', async () => {
 test('an approved command with a nonzero exit reports failure', async () => {
   const result = await runCommand('node -e "process.exit(3)"', true);
   assert.match(result, /^Command failed with error/);
+});
+
+test('abort stops a running command promptly', { timeout: 6000 }, async () => {
+  const controller = new AbortController();
+  requestApproval.mock.mockImplementationOnce(async () => true);
+  const command = `node -e "require('fs').writeFileSync('pid', String(process.pid)); setTimeout(()=>{}, 60000)"`;
+  const pending = executeCommand({ command }, { signal: controller.signal });
+  let pid;
+  try {
+    for (let i = 0; i < 100 && !existsSync('pid'); i++) await delay(20);
+    pid = Number(readFileSync('pid', 'utf8'));
+    assert.ok(pid > 0);
+    const start = performance.now();
+    controller.abort();
+    assert.equal(await pending, 'Command cancelled by user.');
+    assert.ok(performance.now() - start < 2000);
+    if (process.platform === 'win32') assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  } finally {
+    controller.abort();
+    if (pid > 0) {
+      try { process.kill(pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  }
 });

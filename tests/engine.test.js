@@ -204,7 +204,7 @@ test('executes a no-argument tool with empty or omitted arguments', async () => 
         provider = createMockProvider([reply, textReply('Done')]);
         assert.equal(await new AmonKernel().run('Run external'), 'Done');
         assert.equal(write.mock.callCount(), 1);
-        assert.deepEqual(write.mock.calls[0].arguments, [{}]);
+        assert.deepEqual(write.mock.calls[0].arguments, [{}, { signal: undefined }]);
     }
 });
 
@@ -250,7 +250,7 @@ test('executes a valid write including empty code', async () => {
     const args = { filePath: 'a.js', code: '' };
     assert.equal(await runCall(args, [textReply('{}')]), 'written');
     assert.equal(write.mock.callCount(), 1);
-    assert.deepEqual(write.mock.calls[0].arguments, [args]);
+    assert.deepEqual(write.mock.calls[0].arguments, [args, { signal: undefined }]);
 });
 
 test('allows an external tool without a schema', async () => {
@@ -279,3 +279,41 @@ for (const legacy of [false, true]) {
         assert.match(prompts[legacy ? 4 : 3], /b\.js/);
     });
 }
+
+for (const stage of ['tool', 'retrieval']) {
+    test('abort during slow ' + stage, { timeout: 1500 }, async () => {
+        const controller = new AbortController();
+        const started = Promise.withResolvers();
+        const slow = stage === 'tool' ? write : retrieveContext;
+        slow.mock.mockImplementationOnce(() => {
+            started.resolve();
+            return new Promise(() => {});
+        });
+        const reply = toolCallReply('external', {}, 'first');
+        reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'next').choices[0].message.tool_calls);
+        provider = createMockProvider([reply]);
+        const kernel = new AmonKernel();
+        const run = kernel.run(stage === 'tool' ? 'Try' : 'DGA', { signal: controller.signal });
+        await started.promise;
+        const start = performance.now();
+        controller.abort();
+        assert.equal(await run, 'Stopped.');
+        assert.ok(performance.now() - start < 500);
+        if (stage === 'tool') {
+            assert.equal(write.mock.calls.at(-1).arguments[1].signal, controller.signal);
+            assert.deepEqual(kernel.messages.slice(-2), ['first', 'next'].map(tool_call_id => ({
+                role: 'tool', tool_call_id, content: 'Cancelled by user',
+            })));
+        } else {
+            assert.equal(provider.calls.length, 0);
+        }
+    });
+}
+
+test('summary model warning reaches the final answer', async () => {
+    provider = createMockProvider([
+        toolCallReply('write_file_content', { filePath: 'a.js', code: '' }),
+        textReply('Done'), { ...textReply('{}'), _amonModelWarning: 'Model changed' },
+    ]);
+    assert.equal(await new AmonKernel().run('Write'), 'Warning: Model changed\nDone');
+});

@@ -118,7 +118,8 @@ function convertGeminiResponseToOpenAIShape(response) {
     return { choices: [{ message, finish_reason }] };
 }
 
-export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.1-flash-lite") {
+export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.1-flash-lite", signal) {
+    signal?.throwIfAborted();
     const client = getGeminiClient(apiKey);
     const { systemInstruction, history } = convertMessagesForGemini(messages);
     
@@ -127,11 +128,20 @@ export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.
         systemInstruction: systemInstruction ? { text: systemInstruction } : undefined
     });
     const geminiTools = convertToolsToGeminiFormat(tools);
-    const result = await modelInstance.generateContent({
+    const request = modelInstance.generateContent({
         contents: history,
         tools: geminiTools.length > 0 ? geminiTools : undefined,
-    });
+    }, { signal });
+    const pending = request.then(result => result.response);
+    if (!signal) return convertGeminiResponseToOpenAIShape(await pending);
 
-    const response = await result.response;
-    return convertGeminiResponseToOpenAIShape(response);
+    const cancelled = Promise.withResolvers();
+    const abort = () => cancelled.reject(new DOMException('Stopped', 'AbortError'));
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+        const response = await Promise.race([pending, cancelled.promise]);
+        return convertGeminiResponseToOpenAIShape(response);
+    } finally {
+        signal.removeEventListener('abort', abort);
+    }
 }

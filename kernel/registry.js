@@ -43,42 +43,42 @@ initMcp();
 // Define tool sets by context
 const toolSets = {
     core: {
-        read_file: (args) => readFile(args),
-        list_files: (args) => listFiles(args),
-        list_project_structure: (args) => listProjectStructure(args),
-        execute_terminal_command: (args) => executeCommand(args),
-        read_folder: (args) => readFolder({ folderPath: args.folderPath }),
-        list_folder: (args) => readFolder({ folderPath: args.folderPath }),
+        read_file: (args, ctx) => readFile(args, ctx),
+        list_files: (args, ctx) => listFiles(args, ctx),
+        list_project_structure: (args, ctx) => listProjectStructure(args, ctx),
+        execute_terminal_command: (args, ctx) => executeCommand(args, ctx),
+        read_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
+        list_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
     },
     project: {
         create_directory: createDirectory,
-        generate_project_structure: (args) => createProjectSkeleton(args),
-        write_file_content: (args) => writeFileContentToDisk(args),
-        modify_file: (args) => writeFileContentToDisk(args),
-        modify_project_structure: (args) => modifyProjectStructure(args),
+        generate_project_structure: (args, ctx) => createProjectSkeleton(args, undefined, ctx),
+        write_file_content: (args, ctx) => writeFileContentToDisk(args, ctx),
+        modify_file: (args, ctx) => writeFileContentToDisk(args, ctx),
+        modify_project_structure: (args, ctx) => modifyProjectStructure(args, ctx),
     },
     figma: {
-        read_figma_design: (args) => {
+        read_figma_design: (args, ctx) => {
             const config = getConfig();
             const token = process.env.FIGMA_ACCESS_TOKEN || config.figmaAccessToken;
-            return readFigmaDesign(args.figmaUrl, token);
+            return readFigmaDesign(args.figmaUrl, token, ctx);
         },
     },
     dga: {
-        apply_dga_standard: () => applyDgaStandard(),
-        generate_dga_component: (args) => generateDgaComponent(args),
-        apply_dga_skill: async (args) => {
-            const verified = await dgaEngine.verifyLibraryInstallation();
+        apply_dga_standard: (_args, ctx) => applyDgaStandard(ctx),
+        generate_dga_component: (args, ctx) => generateDgaComponent(args, ctx),
+        apply_dga_skill: async (args, ctx) => {
+            const verified = await dgaEngine.verifyLibraryInstallation(ctx);
             if (!verified) return "Error: DGA library not found. Please install the library first.";
-            return await dgaEngine.compare(args.figmaAnalysis, args.projectType);
+            return await dgaEngine.compare(args.figmaAnalysis, args.projectType, ctx);
         }
     },
     planning: {
-        propose_plan: (args) => proposePlan(args),
+        propose_plan: (args, ctx) => proposePlan(args, ctx),
     },
     misc: {
-        extract_user_stories_from_file: (args) => extractStoriesFromFile(args),
-        load_ncr_file: (args) => LoadNCRfile(args),
+        extract_user_stories_from_file: (args, ctx) => extractStoriesFromFile(args, ctx),
+        load_ncr_file: (args, ctx) => LoadNCRfile(args, ctx),
     }
 };
 
@@ -91,7 +91,7 @@ export function getTools(modes = ['core', 'project', 'figma', 'dga', 'planning',
     // Add MCP tools to the result if requested and initialized
     if (modes.includes('core') && mcpCallTools) {
         for (const toolDef of mcpToolDefinitions) {
-            tools[toolDef.function.name] = (args) => mcpCallTools(toolDef.function.name, args);
+            tools[toolDef.function.name] = (args, ctx) => mcpCallTools(toolDef.function.name, args, ctx);
         }
     }
     return tools;

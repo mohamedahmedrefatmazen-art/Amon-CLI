@@ -34,6 +34,19 @@ function isAbort(error, signal) {
     return signal?.aborted || error?.name === 'AbortError' || error?.name === 'APIUserAbortError';
 }
 
+async function withCancellation(signal, start) {
+    if (!signal) return start();
+    signal.throwIfAborted();
+    const cancelled = Promise.withResolvers();
+    const abort = () => cancelled.reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+        return await Promise.race([start(), cancelled.promise]);
+    } finally {
+        signal.removeEventListener('abort', abort);
+    }
+}
+
 export class AmonKernel {
     #initialMessages = [{ role: 'system', content: SYSTEM_INSTRUCTION }];
     #initialization;
@@ -150,7 +163,7 @@ export class AmonKernel {
         const actions = [];
         const finish = async content => {
             if (actions.length) {
-                await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`, signal);
+                await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`, signal, warnings);
             }
             return warnings.length ? [...warnings, content].join('\n') : content;
         };
@@ -158,7 +171,7 @@ export class AmonKernel {
         let systemPrompt = await this.getSystemPrompt();
         if (needsRag(userPrompt, this.activeModes, legacyKernelCalls)) {
             const { retrieveContext } = await import('./retriever.js');
-            const ragContext = await retrieveContext(userPrompt, 10);
+            const ragContext = await withCancellation(signal, () => retrieveContext(userPrompt, 10, { signal }));
             const ragContent = ragContext.map(item => `Source: ${item.source}\nContent: ${item.chunk}`).join('\n\n---\n\n');
             systemPrompt += `\n\n[LONG-TERM KNOWLEDGE RETRIEVED:\n${ragContent}\n]`;
             console.log(chalk.dim('[Kernel] RAG context retrieved.'));
@@ -225,13 +238,13 @@ export class AmonKernel {
                     } else if (toolFunc) {
                         try {
                             signal?.throwIfAborted();
-                            result = await toolFunc(toolArgs);
+                            result = await withCancellation(signal, () => toolFunc(toolArgs, { signal }));
                             signal?.throwIfAborted();
                             if (typeof result === 'string' && result.startsWith('Action refused by user')) {
                                 refusedTool = toolName;
                             } else if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
                                 if (legacyKernelCalls) {
-                                    await this.updateSummaryAfterAction(toolName, toolArgs, result, signal);
+                                    await this.updateSummaryAfterAction(toolName, toolArgs, result, signal, warnings);
                                 } else {
                                     actions.push({ toolName, args: toolArgs, result });
                                 }
@@ -270,11 +283,11 @@ export class AmonKernel {
         return finish(content);
     }
 
-    async updateSummaryAfterAction(toolName, args, result, signal) {
-        return this.updateSummary(`Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}`, signal);
+    async updateSummaryAfterAction(toolName, args, result, signal, warnings) {
+        return this.updateSummary(`Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}`, signal, warnings);
     }
 
-    async updateSummary(context, signal) {
+    async updateSummary(context, signal, warnings) {
         const summaryPrompt = `${context}, update the project summary.
         Return ONLY a JSON object with these fields: currentFocus (string), keyDecisions (array of strings), recentChanges (array of strings).`;
 
@@ -286,6 +299,7 @@ export class AmonKernel {
                 tools: [],
             });
             signal?.throwIfAborted();
+            if (response?._amonModelWarning) warnings?.push('Warning: ' + response._amonModelWarning);
             const newSummary = JSON.parse(response.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim());
             await this.memory.updateProjectSummary(newSummary);
             console.log(chalk.dim('[Kernel] Project memory updated.'));
