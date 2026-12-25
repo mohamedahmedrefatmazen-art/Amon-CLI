@@ -29,7 +29,8 @@ export async function loadPRDFromArgs(){
     }
 }
 
-export async function extractUserStories(prdContent){
+export async function extractUserStories(prdContent, { signal } = {}){
+    signal?.throwIfAborted();
     const messages = [
     {
         role: 'user',
@@ -50,9 +51,11 @@ export async function extractUserStories(prdContent){
 ];
     const response = await createChatCompletionWithFallback({
         messages,
+        signal,
         tools: [extractUserStoriesTool],
         tool_choice: 'required',
     });
+    signal?.throwIfAborted();
     const toolCalls = response.choices[0].message.tool_calls;
     if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
         console.log(chalk.red('Model did not return structured user stories.'));
@@ -66,7 +69,8 @@ export async function extractUserStories(prdContent){
     }
     return stories;
 }
-export async function extractStoriesFromFile({ filePath }) {
+export async function extractStoriesFromFile({ filePath }, ctx = {}) {
+    ctx.signal?.throwIfAborted();
     const { resolved, error } = await resolveInsideProject(filePath);
     if (error) return error;
     const content = await readRequirementsFile(resolved);
@@ -75,7 +79,7 @@ export async function extractStoriesFromFile({ filePath }) {
         return `Error: could not read file "${filePath}".`;
     }
 
-    const stories = await extractUserStories(content);
+    const stories = await extractUserStories(content, ctx);
 
     if (!stories || stories.length === 0) {
         return `No distinct user stories could be extracted from "${filePath}".`;

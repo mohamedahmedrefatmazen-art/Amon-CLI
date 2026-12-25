@@ -9,7 +9,6 @@ import boxen from 'boxen';
 import { LoadNCRfile } from './services/NCR-service.js';
 import { rl } from './services/aiClient.js'
 import { loadPRDFromArgs, extractUserStories } from './services/PRD-service.js';
-import { startSkipListener, stopSkipListener } from './services/Skip-service.js';
 import { checkAndWarnAboutMissingKeys } from './services/check-key.js';
 import { launchInkUI } from './ink-main.js';
 import { checkKeyExpiry } from './services/agentAge.js';
@@ -30,7 +29,10 @@ function parseUserStorySelection(input, stories) {
 }
 
 async function runBuild(kernel, prompt, text) {
-    const controller = new AbortController();
+    return runWithStop(text, new AbortController(), options => kernel.run(prompt, options));
+}
+
+async function runWithStop(text, controller, run) {
     const stop = () => controller.abort();
     const onKey = (_, key) => {
         if (key?.name === 'escape' || (key?.ctrl && key.name === 'c')) stop();
@@ -42,7 +44,7 @@ async function runBuild(kernel, prompt, text) {
     rl.on('SIGINT', stop);
     process.on('SIGINT', stop);
     try {
-        return await kernel.run(prompt, { signal: controller.signal });
+        return await run({ signal: controller.signal });
     } finally {
         process.stdin.off('keypress', onKey);
         if (process.stdin.isTTY) process.stdin.setRawMode(wasRaw);
@@ -56,17 +58,18 @@ async function runBuild(kernel, prompt, text) {
 async function handlePRDWorkFlow(kernel) {
     const prdContent = await loadPRDFromArgs();
     if (!prdContent) return false;
-    const spinner = ora('Extracting user stories from PRD...').start();
+    const controller = new AbortController();
     let userStories;
     try {
-        startSkipListener('\x1b');
-        userStories = await extractUserStories(prdContent);
+        userStories = await runWithStop('Extracting user stories from PRD...', controller,
+            options => extractUserStories(prdContent, options));
     } catch (error) {
+        if (controller.signal.aborted) {
+            console.log('PRD extraction cancelled.');
+            return false;
+        }
         console.error(chalk.red('Could not extract PRD stories: ' + error.message));
         return false;
-    } finally {
-        stopSkipListener();
-        spinner.stop();
     }
     if (!userStories) {
         console.log(chalk.red('Could not extract user stories — falling back to normal mode.'));
