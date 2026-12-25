@@ -221,13 +221,28 @@ export async function writeFileContentToDisk(args, { signal } = {}) {
   const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
   if (error) return error;
   try {
-    const expected = Buffer.byteLength(code);
+    let content = code;
+    try {
+      const original = await fs.readFile(fullFilePath, 'utf8');
+      if (!original.includes('\r\n')) {
+        content = code.replaceAll('\r\n', '\n');
+      } else if (!/(?<!\r)\n/.test(original)) {
+        content = code.replace(/(?<!\r)\n/g, '\r\n');
+      }
+      if (original.startsWith('\uFEFF') && !content.startsWith('\uFEFF')) {
+        content = '\uFEFF' + content;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (signal?.aborted) return cancelled();
+    const expected = Buffer.byteLength(content);
     const approved = await approve(`Write ${filePath} (${expected} bytes)`, signal);
     if (signal?.aborted) return cancelled();
     if (!approved) return "Action refused by user.";
     const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
     if (signal?.aborted) return cancelled(parent ? [`Created directory: ${parent}`] : []);
-    await fs.writeFile(fullFilePath, code, "utf-8");
+    await fs.writeFile(fullFilePath, content, "utf-8");
     if (signal?.aborted) return cancelled(['Written file: ' + filePath]);
     const { size } = await verifyCreated(fullFilePath, 'file');
     if (signal?.aborted) return cancelled(['Written file: ' + filePath]);

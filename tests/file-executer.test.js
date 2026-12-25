@@ -57,6 +57,25 @@ test('writeFileContentToDisk overwrites an existing file', async t => {
   assert.equal(await readFromDisk(filePath, 'utf8'), 'new');
 });
 
+for (const [name, original, code, expected] of [
+  ['CRLF', 'a\r\nb\r\n', 'a\nc\n', 'a\r\nc\r\n'],
+  ['LF', 'a\nb\n', 'a\r\nc\r\n', 'a\nc\n'],
+  ['BOM', '\uFEFFa\r\n', 'é\n', '\uFEFFé\r\n'],
+  ['existing BOM in code', '\uFEFFa\n', '\uFEFFb\n', '\uFEFFb\n'],
+  ['new file', undefined, 'a\r\nb\n', 'a\r\nb\n'],
+  ['mixed endings', 'a\r\nb\n', 'c\nd\r\n', 'c\nd\r\n'],
+]) {
+  test('writeFileContentToDisk preserves ' + name, async t => {
+    t.mock.method(approval, 'requestApproval', () => true);
+    const filePath = name + '.txt';
+    if (original !== undefined) await writeFile(filePath, original);
+    const result = await writeFileContentToDisk({ filePath, code });
+    assert.equal(await readFromDisk(filePath, 'utf8'), expected);
+    const { size } = await fs.stat(filePath);
+    assert.equal(result, `Successfully wrote ${filePath} (${size} bytes).`);
+  });
+}
+
 test('readFile accepts a string or an object with filePath', async () => {
   const filePath = 'read.txt';
   const content = 'First line\nSecond line\n';
