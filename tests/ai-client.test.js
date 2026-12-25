@@ -44,6 +44,22 @@ test('a failed model cools down for exactly three minutes', () => {
   assert.equal(isCoolingDown('test-model', FAILED_MODEL_COOLDOWN_MS), false);
 });
 
+test('aborting a request skips fallback and cooldown', async t => {
+  t.after(() => create.mock.resetCalls());
+  const controller = new AbortController();
+  const pending = Promise.withResolvers();
+  const provider = createMockProvider([pending.promise, textReply('unexpected fallback')]);
+  create.mock.mockImplementation((request, { signal }) => {
+    signal.addEventListener('abort', () => pending.reject(new Error('SDK cancelled')), { once: true });
+    return provider({ ...request, signal });
+  });
+  const result = createChatCompletionWithFallback({ messages, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(result, /SDK cancelled/);
+  assert.equal(create.mock.callCount(), 1);
+  assert.equal(isCoolingDown(model_list[0]), false);
+});
+
 test('fallback skips a failed Groq model until the cooldown expires', async () => {
   const provider = createMockProvider([textReply('fallback'), textReply('again'), textReply('recovered')]);
   create.mock.mockImplementation(provider);

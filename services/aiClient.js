@@ -230,6 +230,7 @@ export class AllModelsFailedError extends Error {
 
 // main CLI agent function
 export async function createChatCompletionWithFallback({messages, tools, signal, now = Date.now}) {
+    signal?.throwIfAborted();
     const task = activeTask;
     const prunedMessages = pruneContext(messages);
     const clients = getClients();
@@ -237,6 +238,7 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
 
     let lastError;
     function rememberFailure(error, provider, model) {
+        if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'APIUserAbortError') throw error;
         const status = error?.status ?? error?.response?.status;
         const message = String(error?.message || error || 'Unknown error');
         const prefix = status && !message.startsWith(String(status)) ? status + ' ' : '';

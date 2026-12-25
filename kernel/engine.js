@@ -30,6 +30,10 @@ function argumentError(args, schema) {
     }
 }
 
+function isAbort(error, signal) {
+    return signal?.aborted || error?.name === 'AbortError' || error?.name === 'APIUserAbortError';
+}
+
 export class AmonKernel {
     #initialMessages = [{ role: 'system', content: SYSTEM_INSTRUCTION }];
     #initialization;
@@ -75,13 +79,15 @@ export class AmonKernel {
         return prompt;
     }
 
-    async detectIntent(userPrompt) {
+    async detectIntent(userPrompt, signal) {
         const classificationPrompt = `Analyze the prompt: "${userPrompt}"
         Return ONLY a comma-separated list of these tags: core, project, figma, dga, planning, misc.
         Example: core, project`;
 
         try {
+            signal?.throwIfAborted();
             const response = await createChatCompletionWithFallback({
+                signal,
                 messages: [{ role: 'user', content: classificationPrompt }],
                 tools: [],
             });
@@ -98,16 +104,25 @@ export class AmonKernel {
             
             return validatedModes;
         } catch (e) {
+            if (isAbort(e, signal)) throw e;
             console.error(chalk.yellow('[Kernel] Intent detection failed, falling back to all modes.'));
             return ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
         }
     }
 
-    async run(userPrompt) {
+    async run(userPrompt, { signal } = {}) {
+        const pending = new Set();
         beginTask();
         try {
-            return await this.#runTask(userPrompt);
+            return await this.#runTask(userPrompt, signal, pending);
         } catch (error) {
+            if (isAbort(error, signal)) {
+                for (const id of pending) {
+                    this.messages.push({ role: 'tool', tool_call_id: id, content: 'Cancelled by user' });
+                }
+                await saveSession(this.messages, getCurrentProjectPath());
+                return 'Stopped.';
+            }
             if (!(error instanceof AllModelsFailedError)) throw error;
             await saveSession(this.messages, getCurrentProjectPath());
             return 'Error: ' + error.message;
@@ -116,16 +131,17 @@ export class AmonKernel {
         }
     }
 
-    async #runTask(userPrompt) {
+    async #runTask(userPrompt, signal, pending) {
         this.#initialization ??= this.initializeMessages();
         await this.#initialization;
+        signal?.throwIfAborted();
         const { maxSteps } = this;
         if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
             throw new RangeError('maxSteps must be a positive safe integer');
         }
         const { legacyKernelCalls } = getConfig();
         if (legacyKernelCalls) {
-            this.activeModes = await this.detectIntent(userPrompt);
+            this.activeModes = await this.detectIntent(userPrompt, signal);
             console.log(chalk.dim(`[Kernel] Mode detected: ${this.activeModes.join(', ')}`));
         } else {
             this.activeModes = this.configuredModes;
@@ -134,7 +150,7 @@ export class AmonKernel {
         const actions = [];
         const finish = async content => {
             if (actions.length) {
-                await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`);
+                await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`, signal);
             }
             return warnings.length ? [...warnings, content].join('\n') : content;
         };
@@ -156,11 +172,14 @@ export class AmonKernel {
 
             const tools = getToolDefinitions(this.activeModes);
 
+            signal?.throwIfAborted();
             const response = await createChatCompletionWithFallback({
+                signal,
                 messages: this.messages,
                 tools: tools,
             });
 
+            if (!response?.choices?.[0]?.message?.tool_calls?.length) signal?.throwIfAborted();
             if (response?._amonModelWarning) warnings.push('Warning: ' + response._amonModelWarning);
             if (!response || !response.choices || response.choices.length === 0) {
                 return finish("The AI returned an empty response. Please try again.");
@@ -170,14 +189,17 @@ export class AmonKernel {
             this.messages.push(message);
 
             if (message.tool_calls && message.tool_calls.length > 0) {
+                for (const call of message.tool_calls) pending.add(call.id);
                 let refusedTool;
                 for (const toolCall of message.tool_calls) {
+                    signal?.throwIfAborted();
                     if (refusedTool) {
                         this.messages.push({
                             role: 'tool',
                             tool_call_id: toolCall.id,
                             content: 'Skipped: a previous action was refused'
                         });
+                        pending.delete(toolCall.id);
                         continue;
                     }
                     const toolName = toolCall.function.name;
@@ -190,6 +212,7 @@ export class AmonKernel {
                             tool_call_id: toolCall.id,
                             content: `Error: tool arguments are not valid JSON: ${error.message}`
                         });
+                        pending.delete(toolCall.id);
                         continue;
                     }
                     const toolFunc = toolsMap[toolName];
@@ -201,17 +224,20 @@ export class AmonKernel {
                         result = `Error: invalid arguments for ${toolName}: ${invalid}`;
                     } else if (toolFunc) {
                         try {
+                            signal?.throwIfAborted();
                             result = await toolFunc(toolArgs);
+                            signal?.throwIfAborted();
                             if (typeof result === 'string' && result.startsWith('Action refused by user')) {
                                 refusedTool = toolName;
                             } else if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
                                 if (legacyKernelCalls) {
-                                    await this.updateSummaryAfterAction(toolName, toolArgs, result);
+                                    await this.updateSummaryAfterAction(toolName, toolArgs, result, signal);
                                 } else {
                                     actions.push({ toolName, args: toolArgs, result });
                                 }
                             }
                         } catch (error) {
+                            if (isAbort(error, signal)) throw error;
                             result = `Error executing tool ${toolName}: ${error.message}`;
                         }
                     } else {
@@ -223,6 +249,7 @@ export class AmonKernel {
                         tool_call_id: toolCall.id,
                         content: typeof result === 'string' ? result : JSON.stringify(result)
                     });
+                    pending.delete(toolCall.id);
                 }
                 if (refusedTool) {
                     const content = `Okay, I did not run ${refusedTool}. Tell me what you want to do instead.`;
@@ -243,23 +270,27 @@ export class AmonKernel {
         return finish(content);
     }
 
-    async updateSummaryAfterAction(toolName, args, result) {
-        return this.updateSummary(`Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}`);
+    async updateSummaryAfterAction(toolName, args, result, signal) {
+        return this.updateSummary(`Based on the action ${toolName} with arguments ${JSON.stringify(args)} and result ${JSON.stringify(result)}`, signal);
     }
 
-    async updateSummary(context) {
+    async updateSummary(context, signal) {
         const summaryPrompt = `${context}, update the project summary.
         Return ONLY a JSON object with these fields: currentFocus (string), keyDecisions (array of strings), recentChanges (array of strings).`;
 
         try {
+            signal?.throwIfAborted();
             const response = await createChatCompletionWithFallback({
+                signal,
                 messages: [{ role: 'user', content: summaryPrompt }],
                 tools: [],
             });
+            signal?.throwIfAborted();
             const newSummary = JSON.parse(response.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim());
             await this.memory.updateProjectSummary(newSummary);
             console.log(chalk.dim('[Kernel] Project memory updated.'));
         } catch (e) {
+            if (isAbort(e, signal)) throw e;
             console.error(chalk.yellow('[Kernel] Failed to update project memory:', e.message));
         }
     }

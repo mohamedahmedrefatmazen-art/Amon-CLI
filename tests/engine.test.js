@@ -36,6 +36,54 @@ mock.module('../kernel/memory.js', {
 });
 const { AmonKernel } = await import('../kernel/engine.js');
 
+test('abort stops a pending model request and saves valid history', { timeout: 1500 }, async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const model = createMockProvider([toolCallReply('external', {}), pending.promise]);
+    provider = request => {
+        const response = model(request);
+        if (model.calls.length === 2) {
+            request.signal.addEventListener('abort', () => pending.reject(request.signal.reason), { once: true });
+            started.resolve();
+        }
+        return response;
+    };
+    saveSession.mock.resetCalls();
+    const run = new AmonKernel().run('Try', { signal: controller.signal });
+    await started.promise;
+    const start = performance.now();
+    controller.abort();
+    assert.equal(await run, 'Stopped.');
+    assert.ok(performance.now() - start < 500);
+    assert.equal(model.calls.length, 2);
+    assert.equal(saveSession.mock.callCount(), 1);
+    const [history] = saveSession.mock.calls[0].arguments;
+    assert.deepEqual(history.map(m => m.role), ['system', 'user', 'assistant', 'tool']);
+    assert.equal(history.at(-1).tool_call_id, history.at(-2).tool_calls[0].id);
+});
+
+test('abort before execution cancels every tool in the batch', async () => {
+    const controller = new AbortController();
+    const reply = toolCallReply('external', {}, 'a');
+    reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'b').choices[0].message.tool_calls);
+    const model = createMockProvider([reply]);
+    provider = async request => {
+        const response = await model(request);
+        controller.abort();
+        return response;
+    };
+    write.mock.resetCalls();
+    saveSession.mock.resetCalls();
+    assert.equal(await new AmonKernel().run('Try', { signal: controller.signal }), 'Stopped.');
+    assert.equal(write.mock.callCount(), 0);
+    assert.equal(model.calls.length, 1);
+    const [history] = saveSession.mock.calls[0].arguments;
+    assert.deepEqual(history.slice(-2), ['a', 'b'].map(tool_call_id => ({
+        role: 'tool', tool_call_id, content: 'Cancelled by user',
+    })));
+});
+
 test('reports model exhaustion and saves a complete tool exchange', async () => {
     const first = createMockProvider([toolCallReply('external', {}, 'abc')]);
     provider = async request => {

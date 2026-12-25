@@ -13,9 +13,7 @@ import { getAvailableModels } from "./services/modelSelector.js";
 import { setConfig, getConfig } from "./services/config-service.js";
 import { getStats } from "./services/usageTracker.js";
 import { clearHistory } from "./services/clearHistory.js";
-import { requestSkip } from "./services/Skip-service.js";
-import { abortAgent } from "./services/ai.js";
-import chalk from "chalk";
+import * as ai from "./services/ai.js";
 import { setForcedModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 
@@ -73,11 +71,12 @@ function App({ initialMessages }) {
   );
 
   useInput((inputChar, key) => {
-    // Skip command
-    if (inputChar === 's' && isThinking) {
-      requestSkip();
-      abortAgent();
-      console.log(chalk.yellow(`\nSkip requested`));
+    if (key.escape && (isThinking || approval.current)) {
+      ai.abortAgent();
+      approval.current?.resolve(false);
+      approval.current = null;
+      setPendingAction(null);
+      return;
     }
     
     if (pendingAction && pendingAction === approval.current) {
@@ -229,10 +228,11 @@ function App({ initialMessages }) {
     running.current = true;
     setIsThinking(true);
     try {
+      const signal = ai.getAbortSignal();
       const extractedContent = await buildMessageWithFileContext(userText);
       const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
       isFirstTurn.current = false;
-      const answer = await kernel.run(content);
+      const answer = await kernel.run(content, { signal });
       setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
     } finally {
       running.current = false;
