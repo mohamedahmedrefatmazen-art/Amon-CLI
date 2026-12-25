@@ -25,7 +25,8 @@ function argumentError(args, schema) {
 }
 
 export class AmonKernel {
-    constructor() {
+    constructor({ maxSteps = 25 } = {}) {
+        this.maxSteps = maxSteps;
         this.messages = this.initializeMessages();
         this.activeModes = ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
         this.memory = new MemoryManager();
@@ -91,6 +92,10 @@ export class AmonKernel {
     }
 
     async run(userPrompt) {
+        const { maxSteps } = this;
+        if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
+            throw new RangeError('maxSteps must be a positive safe integer');
+        }
         const detectedModes = await this.detectIntent(userPrompt);
         this.setModes(detectedModes);
         console.log(chalk.dim(`[Kernel] Mode detected: ${detectedModes.join(', ')}`));
@@ -106,7 +111,7 @@ export class AmonKernel {
 
         this.messages.push({ role: 'user', content: userPrompt });
 
-        while (true) {
+        for (let step = 0; step < maxSteps; step++) {
             const toolsMap = getTools(this.activeModes);
 
             const tools = getToolDefinitions(this.activeModes);
@@ -128,7 +133,7 @@ export class AmonKernel {
                     const toolName = toolCall.function.name;
                     let toolArgs;
                     try {
-                        toolArgs = JSON.parse(toolCall.function.arguments ?? '{}');
+                        toolArgs = JSON.parse(toolCall.function.arguments?.trim() || '{}');
                     } catch (error) {
                         this.messages.push({
                             role: 'tool',
@@ -169,6 +174,11 @@ export class AmonKernel {
                 return message.content;
             }
         }
+
+        const content = `Stopped after ${maxSteps} ${maxSteps === 1 ? 'step' : 'steps'} without finishing. Tell me how to continue.`;
+        this.messages.push({ role: 'assistant', content });
+        await saveSession(this.messages, getCurrentProjectPath());
+        return content;
     }
 
     async updateSummaryAfterAction(toolName, args, result) {

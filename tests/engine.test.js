@@ -6,6 +6,7 @@ import { writeFileContent } from '../ai/schemas.js';
 import { createMockProvider, textReply, toolCallReply } from './helpers/mockProvider.js';
 
 let provider;
+const saveSession = mock.fn();
 const write = mock.fn(() => 'written');
 mock.module('../services/aiClient.js', {
     namedExports: { createChatCompletionWithFallback: request => provider(request) },
@@ -17,7 +18,7 @@ mock.module('../kernel/registry.js', {
     },
 });
 mock.module('../services/file-executer.js', {
-    namedExports: { loadSession() {}, saveSession() {}, getCurrentProjectPath: () => 'mock' },
+    namedExports: { loadSession() {}, saveSession, getCurrentProjectPath: () => 'mock' },
 });
 mock.module('../kernel/retriever.js', { namedExports: { retrieveContext: () => [] } });
 mock.module('../kernel/memory.js', {
@@ -27,6 +28,34 @@ mock.module('../kernel/memory.js', {
     } },
 });
 const { AmonKernel } = await import('../kernel/engine.js');
+
+test('stops after three model steps and saves all tool results', async () => {
+    const kernel = new AmonKernel({ maxSteps: 3 });
+    kernel.detectIntent = async () => ['core'];
+    const ids = ['a', 'b', 'c'];
+    provider = createMockProvider(ids.map(id => toolCallReply('external', {}, id)));
+    saveSession.mock.resetCalls();
+    const result = await kernel.run('Keep going');
+    assert.equal(provider.calls.length, 3);
+    assert.equal(result, 'Stopped after 3 steps without finishing. Tell me how to continue.');
+    assert.equal(saveSession.mock.callCount(), 1);
+    const [messages] = saveSession.mock.calls[0].arguments;
+    assert.deepEqual(messages.filter(m => m.role === 'tool'), ids.map(tool_call_id =>
+        ({ role: 'tool', tool_call_id, content: 'written' })));
+    assert.deepEqual(messages.at(-1), { role: 'assistant', content: result });
+});
+
+test('executes a no-argument tool with empty or omitted arguments', async () => {
+    for (const raw of ['', '  \n', null, undefined]) {
+        write.mock.resetCalls();
+        const reply = toolCallReply('external', {});
+        reply.choices[0].message.tool_calls[0].function.arguments = raw;
+        provider = createMockProvider([textReply('core'), reply, textReply('Done')]);
+        assert.equal(await new AmonKernel().run('Run external'), 'Done');
+        assert.equal(write.mock.callCount(), 1);
+        assert.deepEqual(write.mock.calls[0].arguments, [{}]);
+    }
+});
 
 async function runCall(args, extra = [], name = 'write_file_content') {
     write.mock.resetCalls();
