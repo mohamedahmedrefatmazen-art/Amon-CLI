@@ -68,16 +68,23 @@ async function getSpecForTag(tag, fallbackGuideContent) {
     return fallbackGuideContent;
 }
 
-export async function applyDgaStandard() {
+const CANCELLED = 'Cancelled by user.';
+
+export async function applyDgaStandard(ctx = {}) {
+    const { signal } = ctx;
+    if (signal?.aborted) return CANCELLED;
     const guideContent = await readFile({ filePath: GUIDE_FILE });
+    if (signal?.aborted) return CANCELLED;
     if (guideContent.startsWith('Error:')) {
         return `Error: could not read ${GUIDE_FILE}. Have you cached a DGA design yet with cacheDgaDesign? (${guideContent})`;
     }
 
     const tokensContent = await readFile({ filePath: TOKENS_FILE });
+    if (signal?.aborted) return CANCELLED;
     const tokensAvailable = !tokensContent.startsWith('Error:');
 
     const allFilesRaw = await readFolder({ folderPath: './' });
+    if (signal?.aborted) return CANCELLED;
     if (typeof allFilesRaw === 'string' && allFilesRaw.startsWith('Error:')) return allFilesRaw;
     const files = Array.isArray(allFilesRaw) ? allFilesRaw : allFilesRaw.split('\n');
     const targetFiles = files.filter((f) => f.endsWith('.html'));
@@ -91,12 +98,14 @@ export async function applyDgaStandard() {
     for (const file of targetFiles) {
         console.log(chalk.blue(`Analyzing ${file}...`));
         let fileContent = await readFile({ filePath: file });
+        if (signal?.aborted) return CANCELLED;
         if (fileContent.startsWith('Error:')) return fileContent;
         const fragments = extractTaggedFragments(fileContent);
         let fileWasModified = false;
 
         for (const { tag, original } of fragments) {
             const relevantSpec = await getSpecForTag(tag, guideContent);
+            if (signal?.aborted) return CANCELLED;
 
             const prompt =
                 `Analyze this <${tag}> element against the DGA Design System specification below.\n\n` +
@@ -119,7 +128,9 @@ export async function applyDgaStandard() {
                 const completion = await createChatCompletionWithFallback({
                     messages: [{ role: 'user', content: prompt }],
                     tools: [],
+                    signal,
                 });
+                if (signal?.aborted) return CANCELLED;
                 const analysis = extractJson(completion.choices[0].message.content);
 
                 if (analysis.needsChanges && analysis.fixedMarkup) {
@@ -128,12 +139,15 @@ export async function applyDgaStandard() {
                     report.push({ file, tag, discrepancies: analysis.discrepancies });
                 }
             } catch (error) {
+                if (signal?.aborted || error.name === "AbortError") return CANCELLED;
                 return `Error: failed to analyze <${tag}> in ${file}: ${error.message ?? error}`;
             }
         }
 
         if (fileWasModified) {
-            const result = await writeFileContentToDisk({ filePath: file, code: fileContent });
+            if (signal?.aborted) return CANCELLED;
+            const result = await writeFileContentToDisk({ filePath: file, code: fileContent }, { signal });
+            if (signal?.aborted || result.startsWith('Cancelled by user')) return CANCELLED;
             if (result.startsWith('Action refused by user') || result.startsWith('Error:')) return result;
             console.log(chalk.green(`  Updated ${file} to match DGA standard.`));
         }
