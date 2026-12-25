@@ -2,8 +2,7 @@ import chalk from 'chalk';
 import { createChatCompletionWithFallback } from './aiClient.js';
 import { extractUserStoriesTool } from '../ai/schemas.js';
 import { readRequirementsFile } from '../helper/readRequirementsFile.js';
-import path from 'node:path';
-import { PROJECT_ROOT } from '../config.js';
+import { resolveInsideProject } from './file-executer.js';
 async function getFlagValue(flagName){
     const index = process.argv.indexOf(flagName);
     if(index === -1){
@@ -18,15 +17,20 @@ export async function loadPRDFromArgs(){
         return null;
     }
     try {
-        const prdContent = await readRequirementsFile(prdPath);
-        return prdContent;
+        const { resolved, error } = await resolveInsideProject(prdPath);
+        if (error) {
+            console.log(chalk.red(error));
+            return null;
+        }
+        return await readRequirementsFile(resolved);
     } catch (error) {
         console.log(chalk.red(`Error loading PRD file`));
         return null;
     }
 }
 
-export async function extractUserStories(prdContent){
+export async function extractUserStories(prdContent, { signal } = {}){
+    signal?.throwIfAborted();
     const messages = [
     {
         role: 'user',
@@ -47,9 +51,11 @@ export async function extractUserStories(prdContent){
 ];
     const response = await createChatCompletionWithFallback({
         messages,
+        signal,
         tools: [extractUserStoriesTool],
         tool_choice: 'required',
     });
+    signal?.throwIfAborted();
     const toolCalls = response.choices[0].message.tool_calls;
     if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
         console.log(chalk.red('Model did not return structured user stories.'));
@@ -63,15 +69,17 @@ export async function extractUserStories(prdContent){
     }
     return stories;
 }
-export async function extractStoriesFromFile({ filePath }) {
-    const fullPath = path.resolve(PROJECT_ROOT, filePath);
-    const content = await readRequirementsFile(fullPath);
+export async function extractStoriesFromFile({ filePath }, ctx = {}) {
+    ctx.signal?.throwIfAborted();
+    const { resolved, error } = await resolveInsideProject(filePath);
+    if (error) return error;
+    const content = await readRequirementsFile(resolved);
 
     if (!content) {
         return `Error: could not read file "${filePath}".`;
     }
 
-    const stories = await extractUserStories(content);
+    const stories = await extractUserStories(content, ctx);
 
     if (!stories || stories.length === 0) {
         return `No distinct user stories could be extracted from "${filePath}".`;

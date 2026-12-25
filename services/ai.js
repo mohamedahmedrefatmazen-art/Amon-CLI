@@ -1,5 +1,4 @@
 import chalk from "chalk";
-import { isSkipRequested, requestSkip } from "./Skip-service.js";
 import { AmonKernel } from "../kernel/engine.js";
 import dotenv from 'dotenv';
 import { createChatCompletionWithFallback } from "./aiClient.js";
@@ -7,8 +6,11 @@ dotenv.config()
 
 let abortController = new AbortController();
 
+export function getAbortSignal() {
+    return abortController.signal;
+}
+
 export function abortAgent() {
-    requestSkip();
     abortController.abort();
     abortController = new AbortController();
 }
@@ -32,7 +34,7 @@ export async function runMyAgent(messages, onLog=defaultLogger, maxIterations = 
     try {
         // This is a bridge. A more robust implementation 
         // would involve migrating the kernel loop entirely.
-        const response = await kernel.run(messages[messages.length - 1].content);
+        const response = await kernel.run(messages[messages.length - 1].content, { signal: getAbortSignal() });
         return response;
     } catch (error) {
         onLog({ role: 'error', text: `Error in Kernel: ${error.message}` });

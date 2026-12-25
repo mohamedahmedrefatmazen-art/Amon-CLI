@@ -1,3 +1,18 @@
+export const createDirectoryTool = {
+    type: 'function',
+    function: {
+        name: 'create_directory',
+        description: 'Use this to create a folder, including an empty folder and any missing parent folders.',
+        parameters: {
+            type: 'object',
+            properties: {
+                dirPath: { type: 'string', description: 'Folder path relative to the project root.' },
+            },
+            required: ['dirPath'],
+        },
+    },
+};
+
 // --- Tool 1: skeleton only, NO code anywhere in this schema ---
 // This tool's entire job is to plan folder/file PATHS for a NEW project. 
 // Do not use this tool on an existing project.
@@ -8,7 +23,7 @@ export const generateFileTreeStructure = [
             name: 'generate_project_structure',
             description:
                 'Creates the empty skeleton of a NEW project: its directories and file paths only, with NO code content. ' +
-                'Call this ONLY when starting a brand new project. After this succeeds, you will call write_file_content ' +
+                'Use ONLY for scaffolding a whole new project. For folders use create_directory. After this succeeds, you will call write_file_content ' +
                 'once for EACH file listed here, to actually write that file\'s real code. ' +
                 'Do not use this for existing projects. For existing projects, just use modify_file or write_file_content directly.',
             parameters: {
@@ -29,7 +44,7 @@ export const generateFileTreeStructure = [
                         description: 'Flat list of every file path that will need real code written to it later, e.g. ["src/app.js", "package.json", "tests/app.test.js"].',
                     },
                 },
-                required: ['projectName', 'directories', 'files'],
+                required: [],
             },
         },
     },
@@ -119,7 +134,7 @@ export const listFilesTool = {
     type: 'function',
     function: {
         name: 'list_files',
-        description: 'List all the files in the requested directory Only use this after write `@` ',
+        description: 'Recursively lists files under a directory, defaulting to the project root.',
          parameters: {
             type: 'object',
             properties: {
@@ -128,7 +143,7 @@ export const listFilesTool = {
                     description: 'The directory to list files in, e.g. "src", "tests".',
                 },
             },        
-            required: ['directory'],
+            required: [],
          }
     }
 }
@@ -146,7 +161,7 @@ export const listProjectStructureTool = {
                     description: 'The root directory to start listing from, e.g. "." for current directory.',
                 },
             },
-            required: ['directory'],
+            required: [],
         },
     },
 };
@@ -172,7 +187,7 @@ export const readFolderTool = {
     type: 'function',
     function: {
         name: 'read_folder',
-        description: 'Reads the contents of a folder at the specified path. Useful for reviewing existing code before modifying it.',
+        description: 'Lists file names directly inside the specified folder.',
         parameters: {
             type: 'object',
             properties: {
@@ -231,9 +246,9 @@ export const readFigmaDesignTool  = {
                     type: 'string',
                     description: 'The full Figma URL, including the node-id query parameter.',
                 },
-            }
+            },
+            required: ['figmaUrl'],
         },
-        required: ['figmaUrl'],
     }
 }
 export const modifyProjectStructureTool = {
@@ -254,7 +269,7 @@ export const modifyProjectStructureTool = {
                         properties: {
                             type: { type: 'string', enum: ['create_file', 'create_directory', 'delete_file', 'delete_directory', 'rename'] },
                             path: { type: 'string', description: 'The path of the file/directory to act upon.' },
-                            newPath: { type: 'string', description: 'The new path (only for rename).' },
+                            newPath: { type: 'string', description: 'The destination path, required for rename.' },
                             content: { type: 'string', description: 'Initial content for new files.' }
                         },
                         required: ['type', 'path']
@@ -310,6 +325,68 @@ export const applyDgaStandardTool = {
         parameters: {
             type: 'object',
             properties: {},
+            required: [],
         }
     }
+};
+
+export const listFolderTool = {
+    type: 'function',
+    function: { ...readFolderTool.function, name: 'list_folder' },
+};
+
+export const extractUserStoriesFromFileTool = {
+    type: 'function',
+    function: {
+        name: 'extract_user_stories_from_file',
+        description: 'Reads a requirements document and extracts user stories from it.',
+        parameters: {
+            type: 'object',
+            properties: {
+                filePath: { type: 'string', description: 'Path to the requirements document.' },
+            },
+            required: ['filePath'],
+        },
+    },
+};
+
+export const loadNcrFileTool = {
+    type: 'function',
+    function: {
+        name: 'load_ncr_file',
+        description: 'Loads the NCR file specified on the command line at startup.',
+        parameters: { type: 'object', properties: {}, required: [] },
+    },
+};
+
+export const generateDgaComponentTool = {
+    type: 'function',
+    function: {
+        name: 'generate_dga_component',
+        description: 'Generates Angular component code using the installed DGA library.',
+        parameters: {
+            type: 'object',
+            properties: {
+                componentName: { type: 'string', description: 'Component name, such as button or DgaButton.' },
+                props: { type: 'object', description: 'Requested component properties and design context.' },
+            },
+            required: ['componentName'],
+        },
+    },
+};
+
+export const applyDgaSkillTool = {
+    type: 'function',
+    function: {
+        name: 'apply_dga_skill',
+        description: 'Checks a Figma design summary for matches in the installed DGA library.',
+        parameters: {
+            type: 'object',
+            properties: {
+                figmaAnalysis: { type: 'string', description: 'Design summary from read_figma_design.' },
+                projectType: { type: 'string', description: 'Target project type or framework.' },
+            },
+            required: ['figmaAnalysis', 'projectType'],
+        },
+    },
 };

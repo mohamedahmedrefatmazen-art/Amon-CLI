@@ -9,7 +9,6 @@ import boxen from 'boxen';
 import { LoadNCRfile } from './services/NCR-service.js';
 import { rl } from './services/aiClient.js'
 import { loadPRDFromArgs, extractUserStories } from './services/PRD-service.js';
-import { startSkipListener, stopSkipListener } from './services/Skip-service.js';
 import { checkAndWarnAboutMissingKeys } from './services/check-key.js';
 import { launchInkUI } from './ink-main.js';
 import { checkKeyExpiry } from './services/agentAge.js';
@@ -29,15 +28,49 @@ function parseUserStorySelection(input, stories) {
         .map(n => stories[n - 1]);
 }
 
+async function runBuild(kernel, prompt, text) {
+    return runWithStop(text, new AbortController(), options => kernel.run(prompt, options));
+}
+
+async function runWithStop(text, controller, run) {
+    const stop = () => controller.abort();
+    const onKey = (_, key) => {
+        if (key?.name === 'escape' || (key?.ctrl && key.name === 'c')) stop();
+    };
+    const spinner = ora({ text, discardStdin: false }).start();
+    const wasRaw = process.stdin.isRaw;
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.on('keypress', onKey);
+    rl.on('SIGINT', stop);
+    process.on('SIGINT', stop);
+    try {
+        return await run({ signal: controller.signal });
+    } finally {
+        process.stdin.off('keypress', onKey);
+        if (process.stdin.isTTY) process.stdin.setRawMode(wasRaw);
+        rl.off('SIGINT', stop);
+        process.off('SIGINT', stop);
+        spinner.stop();
+    }
+}
+
 // handle prd file work flow
 async function handlePRDWorkFlow(kernel) {
     const prdContent = await loadPRDFromArgs();
     if (!prdContent) return false;
-    const spinner = ora('Extracting user stories from PRD...').start();
-    startSkipListener();
-    const userStories = await extractUserStories(prdContent);
-    stopSkipListener()
-    spinner.stop();
+    const controller = new AbortController();
+    let userStories;
+    try {
+        userStories = await runWithStop('Extracting user stories from PRD...', controller,
+            options => extractUserStories(prdContent, options));
+    } catch (error) {
+        if (controller.signal.aborted) {
+            console.log('PRD extraction cancelled.');
+            return false;
+        }
+        console.error(chalk.red('Could not extract PRD stories: ' + error.message));
+        return false;
+    }
     if (!userStories) {
         console.log(chalk.red('Could not extract user stories — falling back to normal mode.'));
         return false;
@@ -77,10 +110,9 @@ async function handlePRDWorkFlow(kernel) {
         // Push the story prompt into the kernel messages for UI context
         kernel.messages.push({ role: 'user', content: storyPrompt });
         
-        const spinner = ora(`Building: ${story.title}`).start();
-        const answer = await kernel.run(storyPrompt);
-        spinner.stop();
+        const answer = await runBuild(kernel, storyPrompt, 'Building: ' + story.title);
         console.log(chalk.magenta.bold('Agent:'), chalk.green(answer));
+        if (answer === 'Stopped.') break;
     }
     return true;
 }
@@ -113,16 +145,10 @@ async function main() {
     
     if (ncrContent) {
         const content = getBlueprintPrompt(ncrContent)
-        const spinner = ora('Building project from NCR file...').start();
-        startSkipListener();
         try {
-            const finalAnswer = await kernel.run(content);
-            stopSkipListener();
-            spinner.stop();
+            const finalAnswer = await runBuild(kernel, content, 'Building project from NCR file...');
             console.log('\n' + chalk.magenta.bold('Agent:'), chalk.green(finalAnswer));
         } catch (error) {
-            stopSkipListener();
-            spinner.stop();
             console.log('\n' + chalk.red(`Model error, choose another one please`));
         }
     }
@@ -139,4 +165,8 @@ async function main() {
     launchInkUI(kernel.messages);
 }
 
-main()
+main().catch(error => {
+    rl.close();
+    console.error(chalk.red(error.message));
+    process.exitCode = 1;
+});

@@ -1,26 +1,38 @@
-import React, { useState, useRef, useMemo } from "react";
-import { render, Box, Text, useInput, Static } from "ink";
+import React, { useState, useRef, useMemo, useEffect } from "react";
+import { setApprovalHandler } from "./services/approvalGate.js";
+import { render, Box, Text, useApp, useInput, Static } from "ink";
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
 import { getActiveMentionQuery, listMathcingEntries } from "./services/mentionAutocomplete.js";
 import { PROJECT_ROOT } from "./config.js";
 import { buildMessageWithFileContext } from "./services/extractFiles.js";
-import { getBlueprintPrompt } from "./ai/prompts.js";
 import { getCurrentProjectPath, saveSession } from "./services/file-executer.js";
 import { handleClearCommand } from "./services/clearToken.js";
 import { getAvailableModels } from "./services/modelSelector.js";
 import { setConfig, getConfig } from "./services/config-service.js";
 import { getStats } from "./services/usageTracker.js";
 import { clearHistory } from "./services/clearHistory.js";
-import { requestSkip } from "./services/Skip-service.js";
-import { abortAgent } from "./services/ai.js";
-import chalk from "chalk";
+import * as ai from "./services/ai.js";
 import { setForcedModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 
 const e = React.createElement;
 
+export function canSubmit(isThinking, pendingAction) {
+  return !isThinking && !pendingAction;
+}
+
+export function isExitCommand(text) {
+  return /^(exit|quit)$/i.test(text.trim());
+}
+
+export async function runTurn(kernel, text, signal) {
+  const content = await buildMessageWithFileContext(text);
+  return kernel.run(content, { signal });
+}
+
 function App({ initialMessages }) {
+  const { exit } = useApp();
   const [messages] = useState(initialMessages);
   // Instantiate the kernel
   const kernel = useMemo(() => {
@@ -32,7 +44,7 @@ function App({ initialMessages }) {
   const [finalizedHistory, setFinalizedHistory] = useState([
     { role: "Amon", text: `I'm Amon, your coding agent. Type @ to reference a file, or just tell me what you'd like to build, also note during working on this project you can save your work and load it again.` },
     { role: "Amon", text: `please note your API's will be deleted Automatically every 30 days for your securities.` },
-    { role: "Amon", text: `Type Ctrl+C anytime to interrupt me, or 'exit' to quit.` },
+    { role: "Amon", text: `Press Esc to stop me, or type 'exit' to quit.` },
   ]);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState([]);
@@ -41,23 +53,58 @@ function App({ initialMessages }) {
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(getAvailableModels());
   const [selectedModel, setSelectedModel] = useState(getConfig().selectedModel || 'default');
-  const isFirstTurn = useRef(initialMessages.length <= 1);
   const requestId = useRef(0);
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [pendingAction, setPendingAction] = useState(null);
+  const [acceptSelected, setAcceptSelected] = useState(false);
+  // Block repeat submissions immediately, before React commits the next render.
+  const running = useRef(false);
+  const approval = useRef(null);
+  const acceptSelectedRef = useRef(false);
+  function selectApproval(accept) {
+    // Enter can arrive before React renders the arrow key selection.
+    acceptSelectedRef.current = accept;
+    setAcceptSelected(accept);
+  }
+  useEffect(() => {
+    setApprovalHandler(description => new Promise(resolve => {
+      if (approval.current) return resolve(false);
+      approval.current = { description, resolve };
+      selectApproval(false);
+      setPendingAction(approval.current);
+    }));
+    return () => {
+      setApprovalHandler(null);
+      approval.current?.resolve(false);
+      approval.current = null;
+    };
+  }, []);
   const modelOptions = Object.entries(availableModels).flatMap(([provider, models]) =>
     models.map(model => `${provider}:${model}`)
   );
 
   useInput((inputChar, key) => {
-    // Skip command
-    if (inputChar === 's' && isThinking) {
-      requestSkip();
-      abortAgent();
-      console.log(chalk.yellow(`\nSkip requested`));
+    if (key.escape && (isThinking || approval.current)) {
+      ai.abortAgent();
+      approval.current?.resolve(false);
+      approval.current = null;
+      setPendingAction(null);
+      return;
     }
     
+    if (pendingAction && pendingAction === approval.current) {
+      if (key.leftArrow || key.upArrow) selectApproval(true);
+      else if (key.rightArrow || key.downArrow) selectApproval(false);
+      else if (inputChar === 'y' || inputChar === 'n' || key.return) {
+        approval.current = null;
+        setPendingAction(null);
+        pendingAction.resolve(key.return ? acceptSelectedRef.current : inputChar === 'y');
+      }
+      return;
+    }
+    if (!canSubmit(isThinking, pendingAction)) return;
+
     // Model selector navigation
     if (isModelSelectorOpen) {
       if (key.upArrow) {
@@ -144,10 +191,21 @@ function App({ initialMessages }) {
   }
 
   async function handleSubmit(value) {
+    if (!canSubmit(isThinking || running.current, pendingAction || approval.current)) return;
     const userText = value.trim();
     setInput("");
     setSuggestions([]);
     if (!userText) return;
+    if (isExitCommand(userText)) {
+      running.current = true;
+      try {
+        await saveSession(kernel.messages, getCurrentProjectPath());
+      } catch (error) {
+        console.warn("Failed to save session:", error.message);
+      }
+      exit();
+      return;
+    }
     
     // Safeguard against self-modification requests
     const brainKeywords = ['your brain', 'modify yourself', 'change your code', 'self-modify', 'show your code'];
@@ -191,16 +249,15 @@ function App({ initialMessages }) {
     }
     setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
 
-    const extractedContent = await buildMessageWithFileContext(userText);
-    const content = isFirstTurn.current ? getBlueprintPrompt(extractedContent) : extractedContent;
-    isFirstTurn.current = false;
-
+    running.current = true;
     setIsThinking(true);
-    // Use the kernel to run the prompt
-    const answer = await kernel.run(content);
-    setIsThinking(false);
-
-    setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
+    try {
+      const answer = await runTurn(kernel, userText, ai.getAbortSignal());
+      setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
+    } finally {
+      running.current = false;
+      setIsThinking(false);
+    }
   }
   const colorFor = { user: "yellow", agent: "white", system: "gray", tool: "white", error: "red" };
 
@@ -224,7 +281,7 @@ function App({ initialMessages }) {
         )
       )
     ) : null,
-    isThinking ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
+    isThinking && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
     suggestions.length > 0
       ? e(
         Box,
@@ -239,23 +296,26 @@ function App({ initialMessages }) {
         e(Text, { color: "gray", dimColor: true }, "(↑/↓ to navigate, Tab to select)")
       )
       : null,
-    e(
+    canSubmit(isThinking, pendingAction) ? e(
       Box,
       { borderStyle: "round", borderColor: "blue", paddingX: 1, flexDirection: 'column' },
       e(Box, null, e(Text, { color: "white", bold: true }, "> "), e(TextInput, { value: input, onChange: handleChange, onSubmit: handleSubmit })),
-    ),
+    ) : null,
     e(
       Text, {color: 'yellow'}, `Model: ${selectedModel}`
     ),
     pendingAction ? e(
       Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
-      e(Text, { color: "yellow", bold: true }, `Approval Required for: ${pendingAction.tool}`),
-      e(Text, null, `Args: ${JSON.stringify(pendingAction.args)}`),
-      e(Box, null, e(Text, null, "1. Accept  2. Refuse"))
+      e(Text, { color: "yellow", bold: true }, pendingAction.description),
+      e(Box, null,
+        e(Text, { inverse: acceptSelected }, " Accept (y) "),
+        e(Text, { inverse: !acceptSelected }, " Refuse (n) ")),
+      e(Text, { dimColor: true }, "Arrow keys to select, Enter to confirm")
     ) : null
   );
 }
 
 export function launchInkUI(initialMessages) {
-  render(e(App, { initialMessages }));
+  const app = render(e(App, { initialMessages }));
+  app.waitUntilExit().then(() => process.exit(0));
 }

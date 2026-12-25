@@ -30,7 +30,7 @@ const expected = {
     'list_project_structure', 'read_file', 'read_folder',
   ],
   project: [
-    'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
+    'create_directory', 'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
   ],
   figma: ['read_figma_design'],
   dga: ['apply_dga_skill', 'apply_dga_standard', 'generate_dga_component'],
@@ -57,18 +57,38 @@ test('core and project expose exactly their combined tools', () => {
   assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to all 17 tools across the six modes', () => {
+test('getTools defaults to all 18 tools across the six modes', () => {
   const names = Object.keys(getTools()).sort();
-  assert.equal(names.length, 17);
+  assert.equal(names.length, 18);
   assert.deepEqual(names, Object.values(expected).flat().sort());
 });
 
-// getToolDefinitions is currently broken and unused. Phase 1 item 1.1 covers schemas.
-test('getToolDefinitions throws because the definition map is missing', () => {
-  assert.throws(() => getToolDefinitions(), {
-    name: 'ReferenceError',
-    message: /TOOL_DEFINITIONS_BY_NAME/,
-  });
+test('getToolDefinitions matches the tools available in each mode and by default', () => {
+  for (const modes of [undefined, ...Object.keys(expected).map(mode => [mode])]) {
+    const names = getToolDefinitions(modes).map(def => def.function.name);
+    assert.deepEqual(names.sort(), Object.keys(getTools(modes)).sort());
+  }
 });
 
-test.todo('every tool returned by getTools has a real JSON schema with required');
+test('every tool returned by getTools has a real JSON schema with required', () => {
+  const schemas = {};
+  for (const definition of getToolDefinitions()) {
+    const { name, description, parameters } = definition.function;
+    assert.equal(definition.type, 'function', name);
+    assert.ok(description.trim() && !/^Executes /i.test(description), name);
+    assert.equal(parameters.type, 'object', name);
+    assert.ok(parameters.properties && typeof parameters.properties === 'object', name);
+    assert.ok(Array.isArray(parameters.required), name);
+    for (const key of parameters.required) {
+      assert.ok(Object.hasOwn(parameters.properties, key), name + '.' + key);
+    }
+    schemas[name] = parameters;
+  }
+  assert.deepEqual(schemas.create_directory.required, ['dirPath']);
+  assert.deepEqual(schemas.write_file_content.required, ['filePath', 'code']);
+  assert.deepEqual(schemas.read_file.required, ['filePath']);
+  assert.deepEqual(schemas.execute_terminal_command.required, ['command']);
+  assert.equal(schemas.execute_terminal_command.properties.cwd.type, 'string');
+  assert.deepEqual(schemas.list_files.required, []);
+  assert.equal(schemas.list_files.properties.directory.type, 'string');
+});

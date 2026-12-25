@@ -104,18 +104,28 @@ function convertAnthropicResponseToOpenAIShape(anthropicResponse) {
 }
 
 // --- The actual call, in your existing shape: takes {messages, tools}, returns OpenAI-shaped response ---
-export async function callAnthropic({ messages, tools }, apiKey, model = "claude-sonnet-5") {
+export async function callAnthropic({ messages, tools }, apiKey, model = "claude-sonnet-5", signal) {
+    signal?.throwIfAborted();
     const client = getAnthropicClient(apiKey);
     const { system, messages: anthropicMessages } = convertMessagesForAnthropic(messages);
     const anthropicTools = convertToolsToAnthropicFormat(tools);
 
-    const response = await client.messages.create({
+    const pending = client.messages.create({
         model,
         max_tokens: 8000,
         system,
         messages: anthropicMessages,
         tools: anthropicTools,
-    });
+    }, { signal });
+    if (!signal) return convertAnthropicResponseToOpenAIShape(await pending);
 
-    return convertAnthropicResponseToOpenAIShape(response);
+    const cancelled = Promise.withResolvers();
+    const abort = () => cancelled.reject(new DOMException('Stopped', 'AbortError'));
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+        const response = await Promise.race([pending, cancelled.promise]);
+        return convertAnthropicResponseToOpenAIShape(response);
+    } finally {
+        signal.removeEventListener('abort', abort);
+    }
 }
