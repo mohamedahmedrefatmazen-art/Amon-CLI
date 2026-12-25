@@ -9,6 +9,7 @@ let provider;
 const getConfig = mock.fn(() => ({}));
 mock.module('../services/config-service.js', { namedExports: { getConfig } });
 const saveSession = mock.fn();
+const loadSession = mock.fn(async () => []);
 const write = mock.fn(() => 'written');
 mock.module('../services/aiClient.js', {
     namedExports: { createChatCompletionWithFallback: request => provider(request) },
@@ -20,7 +21,7 @@ mock.module('../kernel/registry.js', {
     },
 });
 mock.module('../services/file-executer.js', {
-    namedExports: { loadSession() {}, saveSession, getCurrentProjectPath: () => 'mock' },
+    namedExports: { loadSession, saveSession, getCurrentProjectPath: () => 'mock' },
 });
 const retrieveContext = mock.fn(() => [{ source: 'guide', chunk: 'Use tokens' }]);
 mock.module('../kernel/retriever.js', { namedExports: { retrieveContext } });
@@ -31,6 +32,40 @@ mock.module('../kernel/memory.js', {
     } },
 });
 const { AmonKernel } = await import('../kernel/engine.js');
+
+test('restores saved history only on the first run', async () => {
+    loadSession.mock.resetCalls();
+    const previous = { role: 'user', content: 'Earlier' };
+    loadSession.mock.mockImplementationOnce(async () => [{ role: 'system', content: '' }, previous]);
+    provider = createMockProvider([textReply('Done'), textReply('Done')]);
+    const kernel = new AmonKernel();
+    await kernel.run('Continue');
+    assert.deepEqual(provider.calls[0].messages.slice(1), [previous, { role: 'user', content: 'Continue' }]);
+    await kernel.run('Again');
+    assert.equal(loadSession.mock.callCount(), 1);
+    assert.deepEqual(loadSession.mock.calls[0].arguments, []);
+});
+
+test('starts with the system message when no session matches', async () => {
+    provider = createMockProvider([textReply('Done')]);
+    await new AmonKernel().run('Hello');
+    const { messages } = provider.calls[0];
+    assert.equal(messages[0].role, 'system');
+    assert.deepEqual(messages.slice(1), [{ role: 'user', content: 'Hello' }]);
+});
+
+test('preserves caller-provided history instead of restoring a session', async t => {
+    loadSession.mock.resetCalls();
+    loadSession.mock.mockImplementation(async () => [{ role: 'system', content: 'Saved' }]);
+    t.after(() => loadSession.mock.restore());
+    provider = createMockProvider([textReply('Done')]);
+    const kernel = new AmonKernel();
+    const previous = { role: 'user', content: 'Explicit' };
+    kernel.messages = [{ role: 'system', content: '' }, previous];
+    await kernel.run('Continue');
+    assert.deepEqual(provider.calls[0].messages[1], previous);
+    assert.equal(loadSession.mock.callCount(), 0);
+});
 
 for (const [prompt, detected, expected] of [
     ['how are you', null, 0],

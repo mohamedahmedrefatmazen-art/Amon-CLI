@@ -31,20 +31,25 @@ function argumentError(args, schema) {
 }
 
 export class AmonKernel {
+    #initialMessages = [{ role: 'system', content: SYSTEM_INSTRUCTION }];
+    #initialization;
+
     constructor({ maxSteps = 25 } = {}) {
         this.maxSteps = maxSteps;
-        this.messages = this.initializeMessages();
+        this.messages = this.#initialMessages;
         this.setModes(['core', 'project', 'figma', 'dga', 'planning', 'misc']);
         this.memory = new MemoryManager();
     }
 
-    initializeMessages() {
+    async initializeMessages() {
+        if (this.messages !== this.#initialMessages || this.messages.length !== 1) return;
         try {
-            const saved = loadSession(getCurrentProjectPath());
-            return saved && saved.length > 0 ? saved : [{ role: 'system', content: SYSTEM_INSTRUCTION }];
+            const saved = await loadSession();
+            if (saved?.length && this.messages === this.#initialMessages && this.messages.length === 1) {
+                this.messages = saved;
+            }
         } catch (e) {
             console.warn(chalk.yellow('[Kernel] Failed to load session, starting fresh.'));
-            return [{ role: 'system', content: SYSTEM_INSTRUCTION }];
         }
     }
 
@@ -99,6 +104,8 @@ export class AmonKernel {
     }
 
     async run(userPrompt) {
+        this.#initialization ??= this.initializeMessages();
+        await this.#initialization;
         const { maxSteps } = this;
         if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
             throw new RangeError('maxSteps must be a positive safe integer');
