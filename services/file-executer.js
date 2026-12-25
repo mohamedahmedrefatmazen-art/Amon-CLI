@@ -124,16 +124,43 @@ export const buildProjectTool = tool(
   }
 );
 let currentProjectPath = process.cwd();
+
+async function resolveInsideProject(input) {
+  const resolved = path.resolve(currentProjectPath, input);
+  // path.relative uses case-insensitive comparisons on Windows and returns
+  // an absolute path when the destination is on another drive.
+  const relative = path.relative(currentProjectPath, resolved);
+  const rejected = { error: `Error: path "${input}" is outside the project folder.` };
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    return rejected;
+  }
+
+  // Do not follow symlinks or junctions, including dangling write targets.
+  let current = currentProjectPath;
+  for (const part of relative.split(path.sep)) {
+    current = path.join(current, part);
+    try {
+      if ((await fs.lstat(current)).isSymbolicLink()) return rejected;
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') break;
+      throw error;
+    }
+  }
+  return { resolved };
+}
+
 // handle a new ui shape uing ink instead of static consoles
 export async function writeFileContentToDisk({ filePath, code }) {
-  const fullFilePath = path.join(currentProjectPath, filePath);
+  const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
+  if (error) return error;
   await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
   await fs.writeFile(fullFilePath, code ?? "", "utf-8");
   return `Successfully wrote ${filePath}.`;
 }
 // manage files
 export async function listFiles({ directory }) {
-  const targetDir = path.join(currentProjectPath, directory || '');
+  const { resolved: targetDir, error } = await resolveInsideProject(directory || '');
+  if (error) return error;
   
   async function getFiles(dir) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -173,7 +200,8 @@ export async function readFile(args) {
     return 'Error: filePath argument is missing';
   }
 
-  const fullFilePath = path.join(currentProjectPath, filePath);
+  const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
+  if (error) return error;
   try {
     const stats = await fs.stat(fullFilePath);
     if (stats.isDirectory()) {
@@ -196,7 +224,8 @@ export async function readFolder(args){
     return 'Error: folderPath argument is missing';
   }
 
-  const targetDir = path.join(currentProjectPath, folderPath);
+  const { resolved: targetDir, error } = await resolveInsideProject(folderPath);
+  if (error) return error;
   // console.log(chalk.yellow(`Attempting to read folder at path: ${targetDir}`));
   try {
     const entries = await fs.readdir(targetDir, { withFileTypes: true });
@@ -208,7 +237,8 @@ export async function readFolder(args){
 }
 // recursively list project structure
 export async function listProjectStructure({ directory = '.' }) {
-  const targetDir = path.join(currentProjectPath, directory);
+  const { resolved: targetDir, error } = await resolveInsideProject(directory);
+  if (error) return error;
   async function getTree(currentPath) {
     const entries = await fs.readdir(currentPath, { withFileTypes: true });
     const tree = [];
@@ -279,14 +309,22 @@ export async function archiveCurrentSession() {
     }
 } 
 export async function modifyProjectStructure({ actions }) {
-  const results = [];
+  const validated = [];
   for (const action of actions) {
+    const source = await resolveInsideProject(action.path);
+    if (source.error) return source.error;
+    const destination = action.type === 'rename' ? await resolveInsideProject(action.newPath) : null;
+    if (destination?.error) return destination.error;
+    validated.push({ action, fullPath: source.resolved, newFullPath: destination?.resolved });
+  }
+
+  const results = [];
+  for (const { action, fullPath, newFullPath } of validated) {
     const approved = await requestApproval(`Modify project: ${action.type} on ${action.path}`);
     if (!approved) {
         results.push(`Action refused by user: ${action.type} on ${action.path}`);
         continue;
     }
-    const fullPath = path.join(currentProjectPath, action.path);
     try {
       switch (action.type) {
         case 'create_file':
@@ -307,7 +345,6 @@ export async function modifyProjectStructure({ actions }) {
           results.push(`Deleted directory: ${action.path}`);
           break;
         case 'rename':
-          const newFullPath = path.join(currentProjectPath, action.newPath);
           await fs.rename(fullPath, newFullPath);
           results.push(`Renamed: ${action.path} to ${action.newPath}`);
           break;
