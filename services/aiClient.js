@@ -6,7 +6,6 @@ import OpenAI from 'openai';
 import ollamaSDK from 'ollama'; // Added official SDK
 import { getConfig } from './config-service.js';
 import { callAnthropic } from './anthropicAdapter.js';
-import Anthropic from '@anthropic-ai/sdk';
 import { callGemini } from './geminiAdapter.js';
 import { recordUsage } from './usageTracker.js';
 
@@ -56,17 +55,47 @@ export const kimi_model_list = [
 // Runtime forced model (set by the model selector UI)
 let forcedModel = null;
 export const FAILED_MODEL_COOLDOWN_MS = 3 * 60_000;
+export const MODEL_CALL_TIMEOUT_MS = 45_000;
+const clientOptions = { timeout: MODEL_CALL_TIMEOUT_MS, maxRetries: 0 };
+const rejectedProviders = new Map();
+const unavailableModels = new Set();
 const failedModels = new Map();
 
+export function resetModelHealth() {
+    failedModels.clear();
+    rejectedProviders.clear();
+    unavailableModels.clear();
+}
+
+function statusOf(error) {
+    return Number(error?.status ?? error?.response?.status);
+}
+
+export function classifyFailure(error) {
+    const status = statusOf(error);
+    if (status === 401 || status === 403) return 'key';
+    if (status === 404 || (status === 400 &&
+        /decommission|not found|does not exist|model_not_found|no longer supported|deprecated/i.test(error?.message))) {
+        return 'model';
+    }
+    return 'temporary';
+}
+
+// Preserve the original bare-name API for Groq callers.
+function cooldownId(model) {
+    return model.includes(':') ? model : 'groq:' + model;
+}
+
 export function markModelFailed(model, now = Date.now()) {
-    failedModels.set(model, now);
+    failedModels.set(cooldownId(model), now);
 }
 
 export function isCoolingDown(model, now = Date.now()) {
-    const failedAt = failedModels.get(model);
+    const id = cooldownId(model);
+    const failedAt = failedModels.get(id);
     if (failedAt === undefined) return false;
     if (now - failedAt < FAILED_MODEL_COOLDOWN_MS) return true;
-    failedModels.delete(model);
+    failedModels.delete(id);
     return false;
 }
 
@@ -92,17 +121,19 @@ function getClients() {
     const kimiKey = config.kimiApiKey || process.env.KIMI_API_KEY;
 
     return {
-        groq: groqKey ? new Groq({ apiKey: groqKey }) : null,
+        groq: groqKey ? new Groq({ ...clientOptions, apiKey: groqKey }) : null,
         openrouter: openRouterKey ? new OpenAI({
+            ...clientOptions,
             apiKey: openRouterKey,
             baseURL: 'https://openrouter.ai/api/v1',
         }) : null,
-        anthropic: anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : null,
         deepseek: deepseekKey ? new OpenAI({
+            ...clientOptions,
             apiKey: deepseekKey,
             baseURL: 'https://api.deepseek.com',
         }) : null,
         kimi: kimiKey ? new OpenAI({
+            ...clientOptions,
             apiKey: kimiKey,
             baseURL: 'https://api.moonshot.cn/v1',
         }) : null,
@@ -222,24 +253,41 @@ export class AllModelsFailedError extends Error {
     }
 }
 
-// main CLI agent function
-export async function createChatCompletionWithFallback({messages, tools, signal, now = Date.now}) {
+const tiers = [
+    ['groq', 'Groq', model_list],
+    ['openrouter', 'OpenRouter', openrouter_model_list],
+    ['anthropic', 'Anthropic', claude_model_list],
+    ['gemini', 'Gemini', gemini_model_list],
+    ['deepseek', 'DeepSeek', deepseek_model_list],
+    ['kimi', 'Kimi', kimi_model_list],
+];
+
+// Bound the wait even when an SDK ignores cancellation.
+async function withDeadline(call, signal, timeoutMs) {
+    const controller = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const deadline = Promise.withResolvers();
+    const timer = setTimeout(() => {
+        const error = new DOMException('timeout', 'TimeoutError');
+        deadline.reject(error);
+        controller.abort(error);
+    }, timeoutMs);
+    try {
+        return await Promise.race([call(combined), deadline.promise]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export async function createChatCompletionWithFallback({
+    messages, tools, signal, now = Date.now, timeoutMs = MODEL_CALL_TIMEOUT_MS,
+}) {
     signal?.throwIfAborted();
     const task = activeTask;
-    const prunedMessages = pruneContext(messages);
+    const request = { messages: pruneContext(messages), tools };
     const clients = getClients();
-    const { groq, openrouter, anthropic, anthropicKey, geminiKey, deepseek, kimi, ollama } = clients;
-
-    let lastError;
-    function rememberFailure(error, provider, model) {
-        if (signal?.aborted || error?.name === 'AbortError' || error?.name === 'APIUserAbortError') throw error;
-        const status = error?.status ?? error?.response?.status;
-        const message = String(error?.message || error || 'Unknown error');
-        const prefix = status && !message.startsWith(String(status)) ? status + ' ' : '';
-        lastError = clients.redact(prefix + message + ' (' + provider + ':' + model + ')');
-    }
-
-    if (!groq && !openrouter && !anthropic && !geminiKey && !deepseek && !kimi && !ollama) {
+    const configured = tiers.filter(([provider]) => clients[provider] || clients[provider + 'Key']);
+    if (!configured.length) {
         console.log(chalk.yellow('No API keys configured.'));
         return {
             choices: [{
@@ -248,183 +296,80 @@ export async function createChatCompletionWithFallback({messages, tools, signal,
         };
     }
 
-    // Explicit selection takes precedence over the task's last successful request.
+    function invoke(provider, model, callSignal) {
+        if (provider === 'anthropic') return callAnthropic(request, clients.anthropicKey, model, callSignal);
+        if (provider === 'gemini') return callGemini(request, clients.geminiKey, model, callSignal);
+        if (provider === 'ollama') return callOllama(request.messages, model);
+        return clients[provider].chat.completions.create({ ...request, model }, { signal: callSignal });
+    }
+
+    let lastError;
     const selected = forcedModel;
     const preferred = selected ?? task?.model;
-    if (preferred && (selected || !isCoolingDown(preferred.name, now()))) {
-        const { provider, name } = preferred;
-        if (selected) console.log(chalk.cyan(`Using selected model: ${provider}:${name}`));
-        try {
-            if (provider === 'groq') {
-                if (!groq) throw new Error('Groq client is not initialized.');
-                const res = await groq.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
-                recordUsage({ model: name, provider: 'groq', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'groq', name);
-            }
-            if (provider === 'openrouter') {
-                if (!openrouter) throw new Error('OpenRouter client is not initialized.');
-                const res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
-                recordUsage({ model: name, provider: 'openrouter', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'openrouter', name);
-            }
-            // Accept both 'claude' (selector prefix) and 'anthropic' (legacy)
-            if (provider === 'claude' || provider === 'anthropic') {
-                if (!anthropicKey) throw new Error('Anthropic API key is not configured (missing ANTHROPIC_API_KEY).');
-                const res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, name, signal);
-                recordUsage({ model: name, provider: 'anthropic' });
-                return answered(task, res, 'anthropic', name);
-            }
-            if (provider === 'gemini') {
-                if (!geminiKey) throw new Error('Gemini API key is not configured.');
-                const res = await callGemini({ messages: prunedMessages, tools }, geminiKey, name, signal);
-                recordUsage({ model: name, provider: 'gemini' });
-                return answered(task, res, 'gemini', name);
-            }
-            if (provider === 'deepseek') {
-                if (!deepseek) throw new Error('DeepSeek client is not initialized.');
-                const res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
-                recordUsage({ model: name, provider: 'deepseek', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'deepseek', name);
-            }
-            if (provider === 'kimi') {
-                if (!kimi) throw new Error('Kimi client is not initialized.');
-                const res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model: name }, { signal });
-                recordUsage({ model: name, provider: 'kimi', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'kimi', name);
-            }
-            // Updated Ollama for forced model
-            if (provider === 'ollama') {
-                const res = await callOllama(prunedMessages, name);
-                recordUsage({ model: name, provider: 'ollama' });
-                return answered(task, res, 'ollama', name);
-            }
-            throw new Error(`Provider "${provider}" is not recognized.`);
-        } catch (error) {
-            rememberFailure(error, provider, name);
-            if (selected) {
-                console.log(chalk.yellow('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...'));
-                forcedModel = null;
-            } else {
-                markModelFailed(name, now());
-            }
+    const attempts = [...configured];
+    if (preferred) {
+        const provider = preferred.provider === 'claude' ? 'anthropic' : preferred.provider;
+        const tier = configured.find(([id]) => id === provider);
+        if (tier || provider === 'ollama') {
+            attempts.unshift([provider, tier?.[1] ?? 'Ollama', [preferred.name], true]);
+        } else if (selected) {
+            clearForcedModel();
         }
     }
 
-
-    // Tier 1: Groq
-    if (groq) {
-        for (const model of model_list) {
-            if (isCoolingDown(model, now())) continue;
+    for (const [provider, label, models, firstChoice] of attempts) {
+        let announced = false;
+        for (const model of models) {
+            signal?.throwIfAborted();
+            const id = provider + ':' + model;
+            const forced = firstChoice && selected;
+            if (rejectedProviders.has(provider) || unavailableModels.has(id)) {
+                if (forced) clearForcedModel();
+                if (rejectedProviders.has(provider)) break;
+                continue;
+            }
+            if (!forced && isCoolingDown(id, now())) continue;
+            if (forced) console.log(chalk.cyan(clients.redact('Using selected model: ' + id)));
+            if (!firstChoice && !announced && provider !== 'groq') {
+                console.log(chalk.magenta('Trying ' + label + '...'));
+                announced = true;
+            }
             try {
-                const res = await groq.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
-                recordUsage({ model, provider: 'groq', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'groq', model);
+                const res = await withDeadline(s => invoke(provider, model, s), signal, timeoutMs);
+                signal?.throwIfAborted();
+                recordUsage({ model, provider, inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
+                return answered(task, res, provider, model);
             } catch (error) {
-                rememberFailure(error, 'groq', model);
-                markModelFailed(model, now());
-                console.log(chalk.yellow(`Groq Model ${model} failed, trying next model`));
+                if (signal?.aborted) throw error;
+                const kind = classifyFailure(error);
+                const status = statusOf(error);
+                const message = String(error?.message || error || 'Unknown error');
+                const timeout = /timeout|timed out/i.test(error?.name + ' ' + message);
+                const reason = status || (timeout ? 'timeout' : 'request error');
+                const prefix = status && !message.startsWith(String(status)) ? status + ' ' : '';
+                const detail = kind === 'key' ? status + ' key rejected' : prefix + message;
+                lastError = clients.redact(detail + ' (' + id + ')');
+                if (kind === 'key') {
+                    if (!rejectedProviders.has(provider)) {
+                        rejectedProviders.set(provider, lastError);
+                        console.log(chalk.yellow(label + ' key was rejected (' + status + '). Skipping ' + label + ' for this session. Update the key with the configure command.'));
+                    }
+                } else if (kind === 'model') {
+                    unavailableModels.add(id);
+                } else {
+                    markModelFailed(id, now());
+                }
+                if (forced) {
+                    clearForcedModel();
+                    console.log(chalk.yellow('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...'));
+                } else {
+                    console.log(chalk.yellow(clients.redact(label + ' Model ' + model + ' failed (' + reason + '), trying next model')));
+                }
             }
         }
     }
-
-    // Tier 2: OpenRouter
-    console.log(chalk.magenta('Groq exhausted or not configured — trying OpenRouter...'));
-    if (openrouter) {
-        for (const openRouterModel of openrouter_model_list) {
-            if (isCoolingDown(openRouterModel, now())) continue;
-            try {
-                const res = await openrouter.chat.completions.create({ messages: prunedMessages, tools, model: openRouterModel }, { signal });
-                recordUsage({ model: openRouterModel, provider: 'openrouter', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'openrouter', openRouterModel);
-            } catch (error) {
-                rememberFailure(error, 'openrouter', openRouterModel);
-                markModelFailed(openRouterModel, now());
-                console.log(chalk.yellow(`OpenRouter Model ${openRouterModel} failed, trying next model`));
-            }
-        }
+    if (!lastError && configured.every(([provider]) => rejectedProviders.has(provider))) {
+        lastError = rejectedProviders.get(configured.at(-1)[0]);
     }
-
-    // Tier 3: Claude / Anthropic
-    if (anthropic && anthropicKey) {
-        console.log(chalk.magenta('Groq + OpenRouter exhausted — trying Claude...'));
-        for (const model of claude_model_list) {
-            if (isCoolingDown(model, now())) continue;
-            try {
-                const res = await callAnthropic({ messages: prunedMessages, tools }, anthropicKey, model, signal);
-                recordUsage({ model, provider: 'anthropic' });
-                return answered(task, res, 'anthropic', model);
-            } catch (error) {
-                rememberFailure(error, 'anthropic', model);
-                markModelFailed(model, now());
-                console.log(chalk.yellow(`Claude Model ${model} failed, trying next model`));
-            }
-        }
-    }
-
-    // Tier 4: Gemini
-    if (geminiKey) {
-        console.log(chalk.magenta('Groq + OpenRouter + Claude exhausted — trying Gemini...'));
-        for (const modelName of gemini_model_list) {
-            if (isCoolingDown(modelName, now())) continue;
-            try {
-                const res = await callGemini({ messages: prunedMessages, tools }, geminiKey, modelName, signal);
-                recordUsage({ model: modelName, provider: 'gemini' });
-                return answered(task, res, 'gemini', modelName);
-            } catch (error) {
-                rememberFailure(error, 'gemini', modelName);
-                markModelFailed(modelName, now());
-                console.log(chalk.yellow(`Gemini model ${modelName} failed, trying next model`));
-            }
-        }
-    }
-
-    // Tier 5: DeepSeek
-    if (deepseek) {
-        console.log(chalk.magenta('Groq + OpenRouter + Claude + Gemini exhausted — trying DeepSeek...'));
-        for (const model of deepseek_model_list) {
-            if (isCoolingDown(model, now())) continue;
-            try {
-                const res = await deepseek.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
-                recordUsage({ model, provider: 'deepseek', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'deepseek', model);
-            } catch (error) {
-                rememberFailure(error, 'deepseek', model);
-                markModelFailed(model, now());
-                console.log(chalk.yellow(`DeepSeek Model ${model} failed, trying next model`));
-            }
-        }
-    }
-
-    // Tier 6: Kimi
-    if (kimi) {
-        console.log(chalk.magenta('Groq + OpenRouter + Claude + Gemini + DeepSeek exhausted — trying Kimi...'));
-        for (const model of kimi_model_list) {
-            if (isCoolingDown(model, now())) continue;
-            try {
-                const res = await kimi.chat.completions.create({ messages: prunedMessages, tools, model }, { signal });
-                recordUsage({ model, provider: 'kimi', inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
-                return answered(task, res, 'kimi', model);
-            } catch (error) {
-                rememberFailure(error, 'kimi', model);
-                markModelFailed(model, now());
-                console.log(chalk.yellow(`Kimi Model ${model} failed, trying next model`));
-            }
-        }
-    }
-
-    // Tier 7: Ollama (DISABLED BY POLICY - KEPT FOR COMPLIANCE)
-    
-    // console.log(chalk.magenta('Groq + OpenRouter + Claude + Gemini + DeepSeek + Kimi exhausted — trying local Ollama...'));
-    // if (ollama) {
-    //     const ollamaModel = getConfig().ollamaModel || 'qwen2.5-coder:3b';
-    //     try {
-    //         const res = await callOllama(prunedMessages, ollamaModel, tools);
-    //         recordUsage({ model: ollamaModel, provider: 'ollama' });
-    //         return res;
-    //     } catch (error) {
-    //         lastError = error;
-    //         console.log(chalk.yellow(`Ollama Model ${ollamaModel} failed: ${error.message}`));
-    //     }
-    // }
     throw new AllModelsFailedError(lastError);
 }
