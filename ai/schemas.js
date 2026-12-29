@@ -201,6 +201,21 @@ export const searchTool = {
         },
     },
 };
+export const webSearchTool = {
+    type: 'function',
+    function: {
+        name: 'web_search',
+        description: 'Search the web for current or real-world facts. This is read-only.',
+        parameters: {
+            type: 'object',
+            properties: {
+                query: { type: 'string', description: 'The focused question to search for.' },
+                max_results: { type: 'integer', minimum: 1, maximum: 8, default: 5, description: 'Maximum number of source links to return.' },
+            },
+            required: ['query'],
+        },
+    },
+};
 export const globTool = {
     type: 'function',
     function: {

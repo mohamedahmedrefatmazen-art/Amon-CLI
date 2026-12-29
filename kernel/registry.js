@@ -14,6 +14,7 @@ import { LoadNCRfile } from '../services/NCR-service.js';
 import { proposePlan } from '../helper/planTools.js';
 import { getConfig } from '../services/config-service.js';
 import { connectToMcpServer } from '../services/mcpClient.js';
+import { webSearch } from '../services/webSearch.js';
 import chalk from 'chalk';
 
 const TOOL_DEFINITIONS_BY_NAME = new Map(
@@ -56,6 +57,7 @@ const toolSets = {
         run_tests: runTests,
         read_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
         list_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
+        web_search: webSearch,
     },
     project: {
         create_directory: createDirectory,

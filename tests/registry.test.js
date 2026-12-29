@@ -19,7 +19,7 @@ mock.module('../services/approvalGate.js', {
   exports: { requestApproval: () => assert.fail('Unexpected approval prompt') },
 });
 mock.module('../services/aiClient.js', {
-  exports: { createChatCompletionWithFallback: () => assert.fail('Unexpected model call') },
+  exports: { createChatCompletionWithFallback: () => assert.fail('Unexpected model call'), gemini_model_list: ['test-model'] },
 });
 const invokedTools = [];
 mock.module('../services/git-tools.js', { exports: {
@@ -37,6 +37,7 @@ const expected = {
   core: [
     'execute_terminal_command', 'git_diff', 'git_status', 'glob', 'list_files',
     'list_folder', 'list_project_structure', 'read_file', 'read_folder', 'run_tests', 'search',
+    'web_search',
   ],
   project: [
     'create_directory', 'edit_file', 'generate_project_structure', 'git_commit', 'modify_project_structure', 'write_file_content',
@@ -66,9 +67,9 @@ test('core and project expose exactly their combined tools', () => {
   assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to all 24 tools across the six modes', () => {
+test('getTools defaults to all 25 tools across the six modes', () => {
   const names = Object.keys(getTools()).sort();
-  assert.equal(names.length, 24);
+  assert.equal(names.length, 25);
   assert.deepEqual(names, Object.values(expected).flat().sort());
 });
 
@@ -100,6 +101,9 @@ test('every tool returned by getTools has a real JSON schema with required', () 
   assert.equal(schemas.read_file.properties.offset.type, 'integer');
   assert.equal(schemas.read_file.properties.limit.type, 'integer');
   assert.deepEqual(schemas.search.required, ['pattern']);
+  assert.deepEqual(schemas.web_search.required, ['query']);
+  assert.equal(schemas.web_search.properties.max_results.minimum, 1);
+  assert.equal(schemas.web_search.properties.max_results.maximum, 8);
   assert.deepEqual(schemas.glob.required, ['pattern']);
   assert.deepEqual(schemas.execute_terminal_command.required, ['command']);
   assert.equal(schemas.execute_terminal_command.properties.cwd.type, 'string');
