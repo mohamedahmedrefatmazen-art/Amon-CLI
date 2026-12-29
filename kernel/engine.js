@@ -5,6 +5,7 @@ import { saveSession, loadSession, getCurrentProjectPath } from '../services/fil
 import { MemoryManager } from './memory.js';
 import chalk from 'chalk';
 import { getConfig } from '../services/config-service.js';
+import { resetTaskApproval } from '../services/approvalGate.js';
 
 const RAG_KEYWORDS = /\bdga\b|design system|design tokens|figma/i;
 
@@ -123,6 +124,7 @@ export class AmonKernel {
 
     async run(userPrompt, { signal, onText } = {}) {
         const pending = new Set();
+        resetTaskApproval();
         beginTask();
         try {
             return await this.#runTask(userPrompt, signal, pending, onText);
@@ -138,6 +140,7 @@ export class AmonKernel {
             await saveSession(this.messages, getCurrentProjectPath());
             return 'Error: ' + error.message;
         } finally {
+            resetTaskApproval();
             endTask();
         }
     }

@@ -23,7 +23,7 @@ mock.module('../services/aiClient.js', { exports: {
   getLastModel: () => null,
 } });
 for (const [module, names] of Object.entries({
-  'services/approvalGate': ['setApprovalHandler'],
+  'services/approvalGate': ['setApprovalHandler', 'acceptAllFileApprovals'],
   'services/clearToken': ['handleClearCommand'],
   'services/usageTracker': ['getStats'],
   'services/clearHistory': ['clearHistory'],

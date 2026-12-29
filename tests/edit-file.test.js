@@ -42,9 +42,10 @@ test('edit_file changes one line in a 2000-line mixed CRLF file byte for byte', 
   const start = before.indexOf(Buffer.from('target line'));
   const end = start + Buffer.byteLength('target line');
   assert.ok(changed.every(index => index >= start && index < end));
-  const prompt = approval.requestApproval.mock?.calls?.at(-1)?.arguments?.[0];
-  assert.match(prompt, /target line/);
-  assert.match(prompt, /edited line/);
+  const [prompt, options] = approval.requestApproval.mock?.calls?.at(-1)?.arguments ?? [];
+  assert.equal(prompt, 'Edit large.txt');
+  assert.ok(options.diff.some(line => line.type === 'del' && line.text === 'target line'));
+  assert.ok(options.diff.some(line => line.type === 'add' && line.text === 'edited line'));
 });
 
 test('edit_file reports validation errors and refusal leaves bytes untouched', async t => {

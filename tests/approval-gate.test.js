@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { test, mock } from 'node:test';
 import inquirer from 'inquirer';
-import { requestApproval, setApprovalHandler } from '../services/approvalGate.js';
+import { requestApproval, setApprovalHandler, resetTaskApproval, acceptAllFileApprovals } from '../services/approvalGate.js';
 
 test('pre-aborted approval skips the prompt', async t => {
   const module = t.mock.method(inquirer, 'createPromptModule', () => assert.fail());
@@ -54,6 +54,22 @@ test('approval delegates both decisions without opening inquirer', async t => {
     assert.deepEqual(handler.mock.calls[0].arguments, ['Write example.txt (3 bytes)']);
   }
   assert.equal(prompt.mock.callCount(), 0);
+});
+
+test('accept all applies only to file diffs and resets for the next task', async t => {
+  t.after(() => { setApprovalHandler(null); resetTaskApproval(); });
+  let prompted = 0;
+  setApprovalHandler(async () => { prompted++; return true; });
+  const diff = [{ type: 'add', text: 'new line' }];
+  resetTaskApproval();
+  assert.equal(await requestApproval('Edit first.js', { diff }), true);
+  acceptAllFileApprovals();
+  assert.equal(await requestApproval('Edit second.js', { diff }), true);
+  assert.equal(await requestApproval('Run tests'), true);
+  assert.equal(prompted, 2);
+  resetTaskApproval();
+  assert.equal(await requestApproval('Edit next run.js', { diff }), true);
+  assert.equal(prompted, 3);
 });
 
 test('clearing the handler restores plain CLI approval', async t => {

@@ -44,7 +44,8 @@ test('writeFileContentToDisk creates missing parents and writes the exact conten
   const filePath = 'nested/folder/message.txt';
   const code = 'Hello, 🌍!\nSecond line\n';
   const result = await writeFileContentToDisk({ filePath, code });
-  assert.deepEqual(prompt.mock.calls.map(call => call.arguments), [[`Write ${filePath} (${Buffer.byteLength(code)} bytes)`]]);
+  assert.equal(prompt.mock.calls[0].arguments[0], `Write ${filePath} (${Buffer.byteLength(code)} bytes)`);
+  assert.ok(prompt.mock.calls[0].arguments[1].diff.some(line => line.type === 'add' && line.text === 'Hello, 🌍!'));
   assert.equal(result, `Successfully wrote ${filePath} (${Buffer.byteLength(code)} bytes).`);
   assert.equal(await readFromDisk(filePath, 'utf8'), code);
 });
@@ -225,7 +226,7 @@ test('createDirectory creates exactly the approved empty folder', async t => {
   const prompt = t.mock.method(approval, 'requestApproval', () => true);
   const before = await fs.readdir(project);
   assert.equal(await createDirectory({ dirPath: 'photos' }), 'Created folder photos.');
-  assert.deepEqual(prompt.mock.calls.map(call => call.arguments), [['Create folder photos']]);
+  assert.equal(prompt.mock.calls[0].arguments[0], 'Create folder photos');
   assert.deepEqual(await fs.readdir('photos'), []);
   assert.deepEqual((await fs.readdir(project)).sort(), [...before, 'photos'].sort());
 });

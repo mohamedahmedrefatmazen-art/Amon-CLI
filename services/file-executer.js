@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { APP_DATA_DIR, PROJECT_ROOT } from "../config.js";
 import { requestApproval } from "./approvalGate.js";
 import boxen from 'boxen';
+import { buildDiff } from './diffView.js';
 
 async function resolveProjectRoot(outputRootDir, name) {
   const root = await resolveInsideProject(outputRootDir);
@@ -50,14 +51,14 @@ function cancelled(results = []) {
 }
 
 // The approval UI may settle after the kernel has already stopped.
-async function approve(description, signal) {
-  if (!signal) return requestApproval(description);
+async function approve(description, signal, diff) {
+  if (!signal) return diff ? requestApproval(description, { diff }) : requestApproval(description);
   if (signal.aborted) return false;
   const { promise, resolve } = Promise.withResolvers();
   const stop = () => resolve(false);
   signal.addEventListener('abort', stop, { once: true });
   try {
-    return await Promise.race([promise, requestApproval(description, { signal })]);
+    return await Promise.race([promise, requestApproval(description, { signal, ...(diff ? { diff } : {}) })]);
   } finally {
     signal.removeEventListener('abort', stop);
   }
@@ -190,7 +191,8 @@ export async function editFile({ path: filePath, old_string, new_string, replace
     const second = original.indexOf(needle, first + needle.length);
     if (second >= 0 && replace_all !== true) return `Error: old_string appears more than once in "${filePath}"; set replace_all to true.`;
     if (signal?.aborted) return cancelled();
-    const approved = await approve(`Edit ${filePath}\nOld text:\n${old_string}\nNew text:\n${new_string}`, signal);
+    const proposed = replace_all === true ? original.toString('utf8').split(old_string).join(new_string) : original.toString('utf8').replace(old_string, new_string);
+    const approved = await approve(`Edit ${filePath}`, signal, buildDiff(original.toString('utf8'), proposed));
     if (signal?.aborted) return cancelled();
     if (!approved) return 'Action refused by user.';
     let output;
@@ -288,9 +290,11 @@ export async function writeFileContentToDisk(args, { signal } = {}) {
     if (signal?.aborted) return cancelled();
     const expected = Buffer.byteLength(content);
     const exists = await fs.access(fullFilePath).then(() => true).catch(error => error.code === 'ENOENT' ? false : Promise.reject(error));
+    let originalText = '';
+    if (exists) originalText = await fs.readFile(fullFilePath, 'utf8');
     const approved = await approve(exists
       ? `Overwrite the whole file ${filePath} (${expected} bytes)`
-      : `Write ${filePath} (${expected} bytes)`, signal);
+      : `Write ${filePath} (${expected} bytes)`, signal, buildDiff(originalText, content));
     if (signal?.aborted) return cancelled();
     if (!approved) return "Action refused by user.";
     const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
@@ -588,9 +592,12 @@ export async function modifyProjectStructure({ actions }, { signal } = {}) {
   const results = [];
   for (const action of actions) {
     if (signal?.aborted) return cancelled(results);
+    const actionDiff = action.type === 'create_file' ? buildDiff('', action.content || '')
+      : action.type === 'delete_file' ? [{ type: 'del', text: `Delete file ${action.path}` }]
+      : undefined;
     const approved = await approve(action.type === 'rename'
       ? `Rename ${action.path} -> ${action.newPath}`
-      : `Modify project: ${action.type} on ${action.path}`, signal);
+      : `Modify project: ${action.type} on ${action.path}`, signal, actionDiff);
     if (signal?.aborted) return cancelled(results);
     if (!approved) {
       return [`Action refused by user: ${action.type} ${action.path}`, ...results].join('\n');

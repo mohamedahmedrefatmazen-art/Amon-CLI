@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect } from "react";
-import { setApprovalHandler } from "./services/approvalGate.js";
+import { setApprovalHandler, acceptAllFileApprovals } from "./services/approvalGate.js";
 import { render, Box, Text, useApp, useInput, Static } from "ink";
 import TextInput from "ink-text-input";
 import Spinner from "ink-spinner";
@@ -71,7 +71,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [pendingAction, setPendingAction] = useState(null);
-  const [acceptSelected, setAcceptSelected] = useState(false);
+  const [acceptSelected, setAcceptSelected] = useState(2);
   // Block repeat submissions immediately, before React commits the next render.
   const running = useRef(false);
   const approval = useRef(null);
@@ -82,10 +82,10 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
     setAcceptSelected(accept);
   }
   useEffect(() => {
-    setApprovalHandler(description => new Promise(resolve => {
+    setApprovalHandler((description, { diff } = {}) => new Promise(resolve => {
       if (approval.current) return resolve(false);
-      approval.current = { description, resolve };
-      selectApproval(false);
+      approval.current = { description, diff, resolve };
+      selectApproval(2);
       setPendingAction(approval.current);
     }));
     return () => {
@@ -109,12 +109,14 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
     }
     
     if (pendingAction && pendingAction === approval.current) {
-      if (key.leftArrow || key.upArrow) selectApproval(true);
-      else if (key.rightArrow || key.downArrow) selectApproval(false);
-      else if (inputChar === 'y' || inputChar === 'n' || key.return) {
+      if (key.leftArrow || key.upArrow) selectApproval((acceptSelectedRef.current + 2) % 3);
+      else if (key.rightArrow || key.downArrow) selectApproval((acceptSelectedRef.current + 1) % 3);
+      else if (['y', 'a', 'n'].includes(inputChar) || key.return) {
         approval.current = null;
         setPendingAction(null);
-        pendingAction.resolve(key.return ? acceptSelectedRef.current : inputChar === 'y');
+        const choice = key.return ? acceptSelectedRef.current : inputChar === 'y' ? 0 : inputChar === 'a' ? 1 : 2;
+        if (choice === 1) acceptAllFileApprovals();
+        pendingAction.resolve(choice !== 2);
       }
       return;
     }
@@ -345,9 +347,11 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
     pendingAction ? e(
       Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
       e(Text, { color: "yellow", bold: true }, pendingAction.description),
+      ...(pendingAction.diff ?? []).map((line, i) => e(Text, { key: `diff-${i}`, color: line.type === 'add' ? 'green' : line.type === 'del' ? 'red' : line.type === 'hunk' ? 'cyan' : 'gray' }, `${line.type === 'add' ? '+' : line.type === 'del' ? '-' : line.type === 'hunk' ? '' : ' '} ${line.text}`)),
       e(Box, null,
-        e(Text, { inverse: acceptSelected }, " Accept (y) "),
-        e(Text, { inverse: !acceptSelected }, " Refuse (n) ")),
+        e(Text, { inverse: acceptSelectedRef.current === 2 }, " Refuse (n) "),
+        e(Text, { inverse: acceptSelectedRef.current === 0 }, " Accept (y) "),
+        e(Text, { inverse: acceptSelectedRef.current === 1 }, " Accept all in this task (a) ")),
       e(Text, { dimColor: true }, "Arrow keys to select, Enter to confirm")
     ) : null
   );

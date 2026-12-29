@@ -10,7 +10,7 @@ mock.module('../services/file-executer.js', { exports: {
 } });
 for (const [module, names] of Object.entries({
   config: ['PROJECT_ROOT'],
-  'services/approvalGate': ['setApprovalHandler'],
+  'services/approvalGate': ['setApprovalHandler', 'acceptAllFileApprovals'],
   'services/clearToken': ['handleClearCommand'],
   'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel', 'modelPickerEmptyMessage'],
   'services/config-service': ['setConfig', 'getConfig', 'deleteConfig'],
