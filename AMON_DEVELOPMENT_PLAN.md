@@ -146,10 +146,10 @@ Branch: `feature/ui`. The goal is to see what Amon is doing while it does it, an
 - [ ] **Markdown and syntax highlighting:** code appears colored and formatted.
 - [ ] **Live tool activity:** one line per tool (`✎ Writing src/app.ts`, `$ npm install ✓`), with long output collapsed and expandable.
 - [ ] **Diff before every edit:** added lines in green and removed lines in red, with Accept, Reject, and “Accept all in this task” under it.
-- [ ] **Status bar:** current model, token count for the session, and the working folder.
-- [ ] **Slash command menu:** typing `/` shows the commands with a short description, plus a new `/help`.
-- [ ] **Role names:** `You` and `Amon` in different colors instead of `user:` and `agent:`.
-- [ ] **Cleanup:** remove the “brain keywords” guard, and cut the welcome message down to two lines.
+- [x] ✅ (U1, 484c17e; real app: "groq:openai/gpt-oss-120b · 7725 tokens · ~\AppData\Local\Temp\…") **Status bar:** current model, token count for the session, and the working folder.
+- [x] ✅ (U1; real app: typing /cl lists /clear and /clear-memory; /help prints all five commands) **Slash command menu:** typing `/` shows the commands with a short description, plus a new `/help`.
+- [x] ✅ (U1; real app shows "You:" and "Amon:") **Role names:** `You` and `Amon` in different colors instead of `user:` and `agent:`.
+- [x] ✅ (U1; welcome is two lines, the 30-day key line and brain-keyword guard are gone) **Cleanup:** remove the “brain keywords” guard, and cut the welcome message down to two lines.
 
 The phase is done when every scenario in `SMOKE-TESTS.md` passes in the new interface, with no inquirer or ora output appearing inside Ink.
 
