@@ -11,6 +11,10 @@ test('CRLF long file change shows one real numbered hunk with context', () => {
   assert.equal(diff.filter(x => x.type === 'del').length, 1);
   assert.equal(diff.filter(x => x.type === 'add').length, 1);
   assert.equal(diff.filter(x => x.type === 'ctx').length, 6);
+  // The real neighbouring lines, with no empty line inserted after the change.
+  assert.deepEqual(diff.map(x => x.text).slice(1), [
+    'line 997', 'line 998', 'line 999', 'line 1000', 'changed 1000', 'line 1001', 'line 1002', 'line 1003',
+  ]);
 });
 
 test('new file lines cap and deletion is a single summary', () => {

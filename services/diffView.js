@@ -5,7 +5,7 @@ export function buildDiff(oldText, newText, { context = 3, maxLines = 80 } = {})
   const newLines = String(newText).replace(/\r\n/g, '\n').split('\n');
   if (oldLines.at(-1) === '') oldLines.pop();
   if (newLines.at(-1) === '') newLines.pop();
-  const changes = diffLines(oldLines.join('\n') + (oldLines.length ? '\n' : ''), newLines.join('\n') + (newLines.length ? '\n' : ''), { newlineIsToken: true });
+  const changes = diffLines(oldLines.join('\n') + (oldLines.length ? '\n' : ''), newLines.join('\n') + (newLines.length ? '\n' : ''));
   const raw = [];
   let oldLine = 1, newLine = 1;
   for (const part of changes) {
