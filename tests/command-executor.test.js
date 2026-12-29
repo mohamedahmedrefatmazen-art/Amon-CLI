@@ -10,9 +10,17 @@ mock.module('../services/approvalGate.js', { exports: { requestApproval } });
 
 const originalDir = process.cwd();
 const root = makeTempDir();
-after(() => {
+after(async () => {
   process.chdir(originalDir);
-  removeTempDir(root);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      removeTempDir(root);
+      break;
+    } catch (error) {
+      if (attempt >= 50 || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+      await delay(100);
+    }
+  }
 });
 process.chdir(root);
 const { executeCommand } = await import('../services/commandExecutor.js');
@@ -50,7 +58,7 @@ test('an approved command with a nonzero exit reports failure', async () => {
   assert.match(result, /^Command failed with error/);
 });
 
-test('abort stops a running command promptly', { timeout: 12000 }, async () => {
+test('abort kills the child process promptly', { timeout: 12000 }, async () => {
   const controller = new AbortController();
   requestApproval.mock.mockImplementationOnce(async () => true);
   const command = `node -e "const fs=require('fs'); fs.writeFileSync('pid', String(process.pid)); const timer=setInterval(()=>{if(fs.existsSync('stop-child')) clearInterval(timer)}, 50)"`;
@@ -65,20 +73,18 @@ test('abort stops a running command promptly', { timeout: 12000 }, async () => {
     assert.equal(await pending, 'Command cancelled by user.');
     assert.ok(performance.now() - abortedAt < 5000);
     const childExitedBy = performance.now() + 5000;
-    let childAlive = true;
+    let childExited = false;
     while (performance.now() < childExitedBy) {
       try {
         process.kill(pid, 0);
         await delay(50);
       } catch (error) {
         if (error.code !== 'ESRCH') throw error;
-        childAlive = false;
+        childExited = true;
         break;
       }
     }
-    if (childAlive && process.platform === 'win32') {
-      await test.todo('abort kills the child process on Windows: Node child spawned with node -e stayed alive at pid ' + pid + ' after a 5-second post-abort poll.');
-    }
+    assert.equal(childExited, true, `child process ${pid} remained alive after abort`);
   } finally {
     controller.abort();
     if (pid > 0) {
