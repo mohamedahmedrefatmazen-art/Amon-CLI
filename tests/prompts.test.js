@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MODE_INSTRUCTIONS, SYSTEM_INSTRUCTION, composeSystemPrompt } from '../ai/prompts.js';
+import { MODE_INSTRUCTIONS, SYSTEM_INSTRUCTION, composeSystemPrompt, todayLine } from '../ai/prompts.js';
 
 test('base prompt is short, generic, and names the registered tools', () => {
   assert.ok(SYSTEM_INSTRUCTION.length < 7877);
@@ -34,4 +34,13 @@ test('every engine mode has a separate instruction part', () => {
   for (const mode of ['core', 'figma', 'misc', 'planning', 'project']) {
     assert.doesNotMatch(composeSystemPrompt([mode]), /COLOR CALCULATION IS FORBIDDEN|DGA LIB|DGA SYSTEM ACTIVE/, mode);
   }
+});
+
+test('the system prompt starts with today\'s date and tells the model to search for changing facts', () => {
+  const now = new Date('2026-12-29T10:00:00Z');
+  assert.equal(todayLine(now), "Today's date is 2026-12-29.");
+  const prompt = composeSystemPrompt([], now);
+  assert.ok(prompt.startsWith("Today's date is 2026-12-29.\n\n"));
+  assert.match(SYSTEM_INSTRUCTION, /do not answer from memory: say you are searching online, call web_search/);
+  assert.match(SYSTEM_INSTRUCTION, /'Sources:' list/);
 });
