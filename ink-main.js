@@ -11,10 +11,13 @@ import { handleClearCommand } from "./services/clearToken.js";
 import { getAvailableModels, resolveSavedModel, modelLabel, modelPickerEmptyMessage } from "./services/modelSelector.js";
 import { setConfig, getConfig, deleteConfig } from "./services/config-service.js";
 import { getStats } from "./services/usageTracker.js";
+import { SLASH_COMMANDS, WELCOME_LINES, filterSlashCommands, formatStatusBar } from "./services/slashCommands.js";
 import { clearHistory } from "./services/clearHistory.js";
 import * as ai from "./services/ai.js";
 import { setForcedModel, getLastModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
+
+export { WELCOME_LINES };
 
 const e = React.createElement;
 
@@ -40,7 +43,7 @@ export function restoreSavedModel() {
   return { selected: model?.id ?? null, notice };
 }
 
-function App({ initialMessages, startupModel = { selected: null, notice: null } }) {
+function App({ initialMessages, startupModel = { selected: null, notice: null }, usageStartIndex = 0 }) {
   const { exit } = useApp();
   const [messages] = useState(initialMessages);
   // Instantiate the kernel
@@ -51,9 +54,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
   }, [initialMessages]);
 
   const [finalizedHistory, setFinalizedHistory] = useState([
-    { role: "Amon", text: `I'm Amon, your coding agent. Type @ to reference a file, or just tell me what you'd like to build, also note during working on this project you can save your work and load it again.` },
-    { role: "Amon", text: `please note your API's will be deleted Automatically every 30 days for your securities.` },
-    { role: "Amon", text: `Press Esc to stop me, or type 'exit' to quit.` },
+    ...WELCOME_LINES.map(text => ({ role: "Amon", text })),
     ...(startupModel.notice ? [{ role: "Amon", text: startupModel.notice }] : []),
   ]);
   const [input, setInput] = useState("");
@@ -95,6 +96,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
   const modelOptions = Object.entries(availableModels).flatMap(([provider, models]) =>
     models.map(model => `${provider}:${model}`)
   );
+  const slashMatches = filterSlashCommands(input);
 
   useInput((inputChar, key) => {
     if (key.escape && (isThinking || approval.current)) {
@@ -116,6 +118,13 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       return;
     }
     if (!canSubmit(isThinking, pendingAction)) return;
+
+    if (slashMatches.length > 0) {
+      if (key.upArrow) setSelectedIndex(i => Math.max(i - 1, 0));
+      else if (key.downArrow) setSelectedIndex(i => Math.min(i + 1, slashMatches.length - 1));
+      else if (key.tab) setInput(slashMatches[selectedIndex]?.command || input);
+      return;
+    }
 
     // Model selector navigation
     if (isModelSelectorOpen) {
@@ -186,6 +195,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
 
   function handleChange(value) {
     setInput(value);
+    setSelectedIndex(0);
     const query = getActiveMentionQuery(value);
 
     if (query === null) {
@@ -220,14 +230,6 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       return;
     }
     
-    // Safeguard against self-modification requests
-    const brainKeywords = ['your brain', 'modify yourself', 'change your code', 'self-modify', 'show your code'];
-    if (brainKeywords.some(keyword => userText.toLowerCase().includes(keyword))) {
-        setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
-        setFinalizedHistory((prev) => [...prev, { role: "agent", text: "I apologize, but I cannot modify my own core logic or reveal my internal 'brain' configuration. I am here to help you with your projects." }]);
-        return;
-    }
-
     // handle history
     setCommandHistory(prev => [userText, ...prev]);
     setHistoryIndex(-1);
@@ -260,6 +262,10 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       await clearHistory();
       return;
     }
+    if (userText.toLowerCase() === '/help') {
+      setFinalizedHistory(prev => [...prev, { role: "Amon", text: SLASH_COMMANDS.map(({ command, description }) => `${command} — ${description}`).join('\n') }]);
+      return;
+    }
     setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
 
     running.current = true;
@@ -278,7 +284,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       setLastModel(getLastModel());
     }
   }
-  const colorFor = { user: "yellow", agent: "white", system: "gray", tool: "white", error: "red" };
+  const colorFor = { user: "cyan", You: "cyan", Amon: "magenta", agent: "white", system: "gray", tool: "white", error: "red" };
 
   return e(
     Box,
@@ -286,7 +292,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
     e(
       Static,
       { items: finalizedHistory },
-      (msg, i) => e(Text, { key: i, color: colorFor[msg.role] || "white" }, `${msg.role}: ${msg.text}`)
+      (msg, i) => e(Text, { key: i, color: msg.role === "user" ? "cyan" : colorFor[msg.role] || "white", bold: msg.role === "user" || msg.role === "You" || msg.role === "Amon" || msg.role === "agent" }, `${msg.role === "user" ? "You" : msg.role === "agent" ? "Amon" : msg.role}: ${msg.text}`)
     ),
     isModelSelectorOpen ? e(
       Box,
@@ -301,9 +307,18 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
         )
       )
     ) : null,
-    isThinking && streamText ? e(Text, { color: "white" }, `agent: ${streamText}`) : null,
+    isThinking && streamText ? e(Text, { color: "magenta", bold: true }, `Amon: ${streamText}`) : null,
     isThinking && !streamText && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
-    suggestions.length > 0
+    slashMatches.length > 0 && !isModelSelectorOpen ? e(
+      Box, { flexDirection: "column", marginLeft: 2, marginBottom: 1 },
+      ...slashMatches.map((item, i) => e(Text, {
+        key: item.command,
+        color: i === selectedIndex ? "black" : "gray",
+        backgroundColor: i === selectedIndex ? "cyan" : undefined,
+      }, `${item.command}  ${item.description}`)),
+      e(Text, { color: "gray", dimColor: true }, "(↑/↓ to navigate, Tab to complete)")
+    ) : null,
+    suggestions.length > 0 && slashMatches.length === 0
       ? e(
         Box,
         { flexDirection: "column", marginLeft: 2, marginBottom: 1 },
@@ -322,8 +337,9 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       { borderStyle: "round", borderColor: "blue", paddingX: 1, flexDirection: 'column' },
       e(Box, null, e(Text, { color: "white", bold: true }, "> "), e(TextInput, { value: input, onChange: handleChange, onSubmit: handleSubmit })),
     ) : null,
-    e(
-      Text, {color: 'yellow'}, `Model: ${modelLabel(lastModel, selectedModel)}`
+    e(Text, { color: "gray", dimColor: true },
+      e(Text, { color: "yellow" }, modelLabel(lastModel, selectedModel)),
+      ` · ${formatStatusBar({ model: '', records: getStats(), startIndex: usageStartIndex, workingFolder: getCurrentProjectPath() || process.cwd() }).split(' · ').slice(1).join(' · ')}`
     ),
     pendingAction ? e(
       Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
@@ -337,6 +353,6 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
 }
 
 export function launchInkUI(initialMessages) {
-  const app = render(e(App, { initialMessages, startupModel: restoreSavedModel() }));
+  const app = render(e(App, { initialMessages, startupModel: restoreSavedModel(), usageStartIndex: getStats().length }));
   app.waitUntilExit().then(() => process.exit(0));
 }
