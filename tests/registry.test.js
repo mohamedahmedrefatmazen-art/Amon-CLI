@@ -30,7 +30,7 @@ const expected = {
     'list_project_structure', 'read_file', 'read_folder',
   ],
   project: [
-    'create_directory', 'generate_project_structure', 'modify_file', 'modify_project_structure', 'write_file_content',
+    'create_directory', 'edit_file', 'generate_project_structure', 'modify_project_structure', 'write_file_content',
   ],
   figma: ['read_figma_design'],
   dga: ['apply_dga_skill', 'apply_dga_standard', 'generate_dga_component'],
@@ -49,7 +49,7 @@ for (const [mode, names] of Object.entries(expected)) {
 test('core excludes project file writes and modifications', () => {
   const tools = getTools(['core']);
   assert.equal('write_file_content' in tools, false);
-  assert.equal('modify_file' in tools, false);
+  assert.equal('edit_file' in tools, false);
 });
 
 test('core and project expose exactly their combined tools', () => {
@@ -86,6 +86,7 @@ test('every tool returned by getTools has a real JSON schema with required', () 
   }
   assert.deepEqual(schemas.create_directory.required, ['dirPath']);
   assert.deepEqual(schemas.write_file_content.required, ['filePath', 'code']);
+  assert.deepEqual(schemas.edit_file.required, ['path', 'old_string', 'new_string']);
   assert.deepEqual(schemas.read_file.required, ['filePath']);
   assert.deepEqual(schemas.execute_terminal_command.required, ['command']);
   assert.equal(schemas.execute_terminal_command.properties.cwd.type, 'string');

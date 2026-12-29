@@ -25,7 +25,7 @@ export const generateFileTreeStructure = [
                 'Creates the empty skeleton of a NEW project: its directories and file paths only, with NO code content. ' +
                 'Use ONLY for scaffolding a whole new project. For folders use create_directory. After this succeeds, you will call write_file_content ' +
                 'once for EACH file listed here, to actually write that file\'s real code. ' +
-                'Do not use this for existing projects. For existing projects, just use modify_file or write_file_content directly.',
+                'Do not use this for existing projects. For existing projects, use edit_file for targeted changes.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -78,29 +78,28 @@ export const writeFileContent = {
     },
 };
 
-export const modifyFileTool = {
+export const editFileTool = {
     type: 'function',
     function: {
-        name: 'modify_file',
+        name: 'edit_file',
         description:
-            'Modifies or updates the content of ONE existing file in the project. ' +
-            'Use this for any request to update, refactor, or extend existing code. ' +
-            'ALWAYS call read_file FIRST to see the actual current content before making changes. ' +
-            'This tool will completely overwrite the file with the new content you provide. ' +
-            'Ensure the code you write is complete and functional.',
+            'Replaces an exact text fragment in ONE existing file. Call read_file first in this session. ' +
+            'Use replace_all only when every matching occurrence should change.',
         parameters: {
             type: 'object',
             properties: {
-                filePath: {
+                path: {
                     type: 'string',
-                    description: 'The exact file path to modify, e.g. "src/app.js".',
+                    description: 'The file path relative to the project root.',
                 },
-                code: {
+                old_string: {
                     type: 'string',
-                    description: 'The complete, updated source code for this file. No markdown code fences, no placeholders.',
+                    description: 'Exact existing text to replace.',
                 },
+                new_string: { type: 'string', description: 'Replacement text.' },
+                replace_all: { type: 'boolean', description: 'Replace every occurrence; defaults to false.' },
             },
-            required: ['filePath', 'code'],
+            required: ['path', 'old_string', 'new_string'],
         },
     },
 };

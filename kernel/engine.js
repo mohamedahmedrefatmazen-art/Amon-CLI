@@ -252,7 +252,7 @@ export class AmonKernel {
                             signal?.throwIfAborted();
                             if (typeof result === 'string' && result.startsWith('Action refused by user')) {
                                 refusedTool = toolName;
-                            } else if (['write_file_content', 'modify_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
+                            } else if (['write_file_content', 'edit_file', 'modify_project_structure', 'execute_terminal_command'].includes(toolName)) {
                                 if (legacyKernelCalls) {
                                     await this.updateSummaryAfterAction(toolName, toolArgs, result, signal, warnings);
                                 } else {

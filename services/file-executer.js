@@ -167,6 +167,56 @@ export const buildProjectTool = tool(
   }
 );
 let currentProjectPath = process.cwd();
+const readPaths = new Set();
+
+export function resetReadPaths() {
+  readPaths.clear();
+}
+
+export async function editFile({ path: filePath, old_string, new_string, replace_all = false } = {}, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
+  if (typeof filePath !== 'string' || !filePath.trim()) return 'Error: path must be a non-empty string.';
+  if (typeof old_string !== 'string' || typeof new_string !== 'string') return 'Error: old_string and new_string must be strings.';
+  if (old_string === new_string) return 'Error: old_string and new_string must be different.';
+  const { resolved, error } = await resolveInsideProject(filePath);
+  if (error) return error;
+  if (!readPaths.has(resolved)) return `Error: file "${filePath}" must be read with read_file in this session before editing.`;
+  try {
+    const original = await fs.readFile(resolved);
+    const needle = Buffer.from(old_string, 'utf8');
+    const replacement = Buffer.from(new_string, 'utf8');
+    const first = original.indexOf(needle);
+    if (first < 0) return `Error: old_string was not found in "${filePath}".`;
+    const second = original.indexOf(needle, first + needle.length);
+    if (second >= 0 && replace_all !== true) return `Error: old_string appears more than once in "${filePath}"; set replace_all to true.`;
+    if (signal?.aborted) return cancelled();
+    const approved = await approve(`Edit ${filePath}\nOld text:\n${old_string}\nNew text:\n${new_string}`, signal);
+    if (signal?.aborted) return cancelled();
+    if (!approved) return 'Action refused by user.';
+    let output;
+    if (replace_all === true) {
+      const chunks = [];
+      let offset = 0;
+      while (true) {
+        const index = original.indexOf(needle, offset);
+        if (index < 0) break;
+        chunks.push(original.subarray(offset, index), replacement);
+        offset = index + needle.length;
+      }
+      chunks.push(original.subarray(offset));
+      output = Buffer.concat(chunks);
+    } else {
+      output = Buffer.concat([original.subarray(0, first), replacement, original.subarray(first + needle.length)]);
+    }
+    await fs.writeFile(resolved, output);
+    const actual = await fs.readFile(resolved);
+    if (!actual.equals(output)) return `Error: verification failed for ${filePath}; expected ${output.length} bytes, found ${actual.length}.`;
+    return `Successfully edited ${filePath} (${actual.length} bytes).`;
+  } catch (failure) {
+    if (signal?.aborted) return cancelled();
+    return `Error: could not edit or verify ${filePath}: ${failure.message}`;
+  }
+}
 
 export async function resolveInsideProject(input, root = currentProjectPath, base = root) {
   const resolved = path.resolve(base, input);
@@ -237,7 +287,10 @@ export async function writeFileContentToDisk(args, { signal } = {}) {
     }
     if (signal?.aborted) return cancelled();
     const expected = Buffer.byteLength(content);
-    const approved = await approve(`Write ${filePath} (${expected} bytes)`, signal);
+    const exists = await fs.access(fullFilePath).then(() => true).catch(error => error.code === 'ENOENT' ? false : Promise.reject(error));
+    const approved = await approve(exists
+      ? `Overwrite the whole file ${filePath} (${expected} bytes)`
+      : `Write ${filePath} (${expected} bytes)`, signal);
     if (signal?.aborted) return cancelled();
     if (!approved) return "Action refused by user.";
     const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
@@ -311,7 +364,9 @@ export async function readFile(args) {
     if (stats.isDirectory()) {
       return `Error: file "${filePath}" is a directory. To read the contents of a folder/directory, use the 'read_folder' tool instead.`;
     }
-    return await fs.readFile(fullFilePath, 'utf-8');
+    const content = await fs.readFile(fullFilePath, 'utf-8');
+    readPaths.add(fullFilePath);
+    return content;
   } catch (error) {
     return `Error: file "${filePath}" could not be read: ${error.message}`;
   }
