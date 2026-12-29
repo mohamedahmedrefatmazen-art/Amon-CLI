@@ -356,6 +356,10 @@ export async function readFile(args) {
   if (!filePath) {
     return 'Error: filePath argument is missing';
   }
+  const offset = typeof args === 'object' && args ? args.offset : undefined;
+  const limit = typeof args === 'object' && args ? args.limit : undefined;
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 1)) return 'Error: offset must be a positive 1-based line number.';
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) return 'Error: limit must be a positive number of lines.';
 
   const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
   if (error) return error;
@@ -366,6 +370,15 @@ export async function readFile(args) {
     }
     const content = await fs.readFile(fullFilePath, 'utf-8');
     readPaths.add(fullFilePath);
+    if (offset !== undefined || limit !== undefined) {
+      const lines = content.split(/\r\n|\n|\r/);
+      if (/(?:\r\n|\n|\r)$/.test(content)) lines.pop();
+      const start = (offset ?? 1) - 1;
+      const end = Math.min(lines.length, start + (limit ?? lines.length));
+      const selected = lines.slice(start, end).map((line, index) => `${start + index + 1}: ${line}`);
+      const note = lines.length === 0 ? 'lines 0-0 of 0' : `lines ${selected.length ? start + 1 : Math.min(start + 1, lines.length)}-${selected.length ? end : Math.min(start, lines.length)} of ${lines.length}`;
+      return `${selected.join('\n')}${selected.length ? '\n' : ''}[${note}]`;
+    }
     return content;
   } catch (error) {
     return `Error: file "${filePath}" could not be read: ${error.message}`;

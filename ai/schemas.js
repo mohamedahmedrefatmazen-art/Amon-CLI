@@ -177,6 +177,8 @@ export const readFileTool = {
                     type: 'string',
                     description: 'The exact file path to read from, e.g. "src/app.js".',
                 },
+                offset: { type: 'integer', description: 'Optional 1-based starting line.' },
+                limit: { type: 'integer', description: 'Optional maximum number of lines to return.' },
             },
             required: ['filePath'],
         },
