@@ -1,6 +1,6 @@
 import { getTools, getToolDefinitions } from './registry.js';
 import { AllModelsFailedError, beginTask, createChatCompletionWithFallback, endTask } from '../services/aiClient.js';
-import { SYSTEM_INSTRUCTION } from '../ai/prompts.js';
+import { SYSTEM_INSTRUCTION, composeSystemPrompt } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
 import { MemoryManager } from './memory.js';
 import chalk from 'chalk';
@@ -87,19 +87,7 @@ export class AmonKernel {
 
     async getSystemPrompt() {
         const context = await this.memory.getContextPrompt();
-        let prompt = `${SYSTEM_INSTRUCTION}\n\n${context}`;
-
-        if (this.activeModes.includes('dga')) {
-            prompt += `\n\n[DGA SYSTEM ACTIVE: YOU ARE A DGA DESIGN SYSTEM EXPERT. 
-            MANDATORY RULES:
-            1. STRICTLY adhere to the component specifications in 'get_dga_component_spec'.
-            2. ALWAYS use CSS custom properties from 'dga-standard/dga-tokens.css' (e.g., var(--dga-color-1)).
-            3. dga-standard/dga-tokens.css IS A READ-ONLY PROJECT ASSET. NEVER modify, delete, or attempt to overwrite this file.
-            4. NEVER hardcode hex colors, pixel values for spacing, or font sizes.
-            5. If a component is missing from the DGA mapping, DO NOT invent it; use 'get_dga_component_spec' to verify or ask for clarification.
-            Failure to follow these rules constitutes a violation of the DGA Design System.]`;
-        }
-        return prompt;
+        return `${composeSystemPrompt(this.activeModes)}\n\n${context}`;
     }
 
     async detectIntent(userPrompt, signal) {
