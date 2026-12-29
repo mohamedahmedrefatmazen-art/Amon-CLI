@@ -201,6 +201,21 @@ export const searchTool = {
         },
     },
 };
+export const globTool = {
+    type: 'function',
+    function: {
+        name: 'glob',
+        description: 'Find project files by a path pattern, returning sorted project-relative paths.',
+        parameters: {
+            type: 'object',
+            properties: {
+                pattern: { type: 'string', description: 'File pattern, such as **/*.component.ts.' },
+                path: { type: 'string', description: 'Optional directory path relative to the project root.' },
+            },
+            required: ['pattern'],
+        },
+    },
+};
 export const readFolderTool = {
     type: 'function',
     function: {

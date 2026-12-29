@@ -451,6 +451,28 @@ export async function searchFiles({ pattern, path: searchPath = '.', glob, ignor
   }
 }
 
+export async function globFiles({ pattern, path: globPath = '.' } = {}) {
+  if (typeof pattern !== 'string' || !pattern) return 'Error: pattern must be a non-empty string.';
+  const { resolved: base, error } = await resolveInsideProject(globPath);
+  if (error) return error;
+  try {
+    const stats = await fs.stat(base);
+    if (!stats.isDirectory()) return `Error: path "${globPath}" is not a directory.`;
+    const matcher = globToRegExp(pattern);
+    const candidates = await collectFiles(currentProjectPath, base);
+    const matches = candidates
+      .filter(file => matcher.test(path.relative(base, file).replaceAll('\\', '/')))
+      .map(file => path.relative(currentProjectPath, file).replaceAll('\\', '/'))
+      .sort();
+    const capped = matches.length > 200;
+    const results = matches.slice(0, 200);
+    if (!results.length) return 'No files matched.';
+    return `${results.join('\n')}${capped ? '\n[Results capped at 200 files.]' : ''}`;
+  } catch (failure) {
+    return `Error: could not glob ${globPath}: ${failure.message}`;
+  }
+}
+
 export async function readFolder(args){
   let folderPath;
   if (typeof args === 'string') {
