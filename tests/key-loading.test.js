@@ -7,7 +7,11 @@ import { pathToFileURL } from 'node:url';
 
 let config = {};
 let anthropicCalls = 0;
-mock.module('../services/config-service.js', { exports: { getConfig: () => config } });
+let savedConfig;
+mock.module('../services/config-service.js', { exports: {
+    getConfig: () => config,
+    setConfig: value => { savedConfig = value; },
+} });
 mock.module('../services/usageTracker.js', { exports: { recordUsage() {} } });
 mock.module('../services/anthropicAdapter.js', { exports: { callAnthropic: async () => {
     anthropicCalls++;
@@ -19,7 +23,7 @@ mock.module('openai', { exports: { default: class { constructor() {} } } });
 
 const ai = await import('../services/aiClient.js');
 const { checkAndWarnAboutMissingKeys } = await import('../services/check-key.js');
-const providerEnv = ['GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY'];
+const providerEnv = ['GROQ_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY', 'KIMI_API_KEY', 'GITHUB_MCP_TOKEN', 'FIGMA_ACCESS_TOKEN'];
 const originalProviderEnv = Object.fromEntries(providerEnv.map(key => [key, process.env[key]]));
 for (const key of providerEnv) delete process.env[key];
 
@@ -57,12 +61,15 @@ test('disabled provider is skipped in fallback chain', async () => {
     const response = await ai.createChatCompletionWithFallback({ messages: [] });
     assert.equal(response.choices[0].message.content, 'No API keys configured. Please set them using the configuration command.');
     assert.equal(anthropicCalls, 0);
+    assert.deepEqual([...ai.getDisabledProviders(config)], ['anthropic']);
+    process.env.AMON_DISABLED_PROVIDERS = 'claude';
+    assert.ok(ai.getDisabledProviders({}).has('anthropic'));
     if (previousDisabled === undefined) delete process.env.AMON_DISABLED_PROVIDERS;
     else process.env.AMON_DISABLED_PROVIDERS = previousDisabled;
 });
 
 test('startup reports each enabled provider with no key once', async t => {
-    config = { disabledProviders: ['claude'] };
+    config = { groqApiKey: 'test-key', disabledProviders: ['claude'] };
     const previousDisabled = process.env.AMON_DISABLED_PROVIDERS;
     delete process.env.AMON_DISABLED_PROVIDERS;
     const lines = [];
@@ -74,9 +81,39 @@ test('startup reports each enabled provider with no key once', async t => {
         else process.env.AMON_DISABLED_PROVIDERS = previousDisabled;
     });
     await checkAndWarnAboutMissingKeys();
-    assert.equal(lines.length, 5);
+    assert.equal(lines.length, 4);
     assert.ok(lines.every(line => line.includes('key missing')));
-    assert.ok(lines.every(line => !line.includes('claude')));
+    assert.ok(lines.every(line => !line.includes('anthropic')));
+});
+
+test('first-run key setup asks for settings and saves entered keys', async t => {
+    config = {};
+    savedConfig = undefined;
+    const prompts = [];
+    const ask = async prompt => {
+        prompts.push(prompt);
+        return prompts.length === 1 ? 'test-key' : '';
+    };
+    let exitCode;
+    t.mock.method(process, 'exit', code => { exitCode = code; });
+    await checkAndWarnAboutMissingKeys({ ask });
+    assert.equal(prompts.length, 10);
+    assert.equal(savedConfig.groqApiKey, 'test-key');
+    assert.equal(exitCode, undefined);
+});
+
+test('first-run key setup exits when every prompt is skipped', async t => {
+    config = {};
+    const prompts = [];
+    const ask = async prompt => {
+        prompts.push(prompt);
+        return '';
+    };
+    let exitCode;
+    t.mock.method(process, 'exit', code => { exitCode = code; });
+    await checkAndWarnAboutMissingKeys({ ask });
+    assert.equal(prompts.length, 10);
+    assert.equal(exitCode, 1);
 });
 
 test.after(() => {

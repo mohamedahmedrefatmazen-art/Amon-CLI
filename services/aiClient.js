@@ -21,7 +21,7 @@ export function getDisabledProviders(config = getConfig()) {
     const configured = Array.isArray(config.disabledProviders) ? config.disabledProviders : [];
     const disabled = envValue === undefined ? configured : envValue.split(',');
     return new Set(disabled.map(value => String(value).trim().toLowerCase()).filter(Boolean)
-        .map(provider => provider === 'claude' ? 'anthropic' : provider));
+        .map(provider => ['claude', 'anthropic'].includes(provider) ? 'anthropic' : provider));
 }
 
 export const rl = readline.createInterface({
