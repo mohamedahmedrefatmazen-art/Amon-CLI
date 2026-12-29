@@ -17,10 +17,12 @@ after(() => { process.chdir(cwd); removeTempDir(temp); mock.restoreAll(); });
 test('glob returns sorted relative paths, supports scoped ** patterns, and skips dependency folders', async () => {
   await fs.mkdir(path.join(temp, 'src', 'nested'), { recursive: true });
   await fs.mkdir(path.join(temp, 'node_modules', 'pkg'), { recursive: true });
+  await fs.mkdir(path.join(temp, '.git', 'objects'), { recursive: true });
   await fs.writeFile(path.join(temp, 'src', 'z.component.ts'), '');
   await fs.writeFile(path.join(temp, 'src', 'nested', 'a.component.ts'), '');
   await fs.writeFile(path.join(temp, 'src', 'plain.ts'), '');
   await fs.writeFile(path.join(temp, 'node_modules', 'pkg', 'ignored.component.ts'), '');
+  await fs.writeFile(path.join(temp, '.git', 'objects', 'ignored.component.ts'), '');
   assert.equal(await globFiles({ pattern: '**/*.component.ts' }), 'src/nested/a.component.ts\nsrc/z.component.ts');
   assert.equal(await globFiles({ pattern: '*.ts', path: 'src' }), 'src/plain.ts\nsrc/z.component.ts');
   assert.equal(await globFiles({ pattern: '*.none' }), 'No files matched.');

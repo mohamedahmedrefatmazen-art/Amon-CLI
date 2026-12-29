@@ -26,8 +26,9 @@ const { getTools, getToolDefinitions } = await import('../kernel/registry.js');
 
 const expected = {
   core: [
-    'execute_terminal_command', 'list_files', 'list_folder',
+    'execute_terminal_command', 'glob', 'list_files', 'list_folder',
     'list_project_structure', 'read_file', 'read_folder',
+    'search',
   ],
   project: [
     'create_directory', 'edit_file', 'generate_project_structure', 'modify_project_structure', 'write_file_content',
@@ -57,9 +58,9 @@ test('core and project expose exactly their combined tools', () => {
   assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to all 18 tools across the six modes', () => {
+test('getTools defaults to all 20 tools across the six modes', () => {
   const names = Object.keys(getTools()).sort();
-  assert.equal(names.length, 18);
+  assert.equal(names.length, 20);
   assert.deepEqual(names, Object.values(expected).flat().sort());
 });
 
@@ -88,6 +89,10 @@ test('every tool returned by getTools has a real JSON schema with required', () 
   assert.deepEqual(schemas.write_file_content.required, ['filePath', 'code']);
   assert.deepEqual(schemas.edit_file.required, ['path', 'old_string', 'new_string']);
   assert.deepEqual(schemas.read_file.required, ['filePath']);
+  assert.equal(schemas.read_file.properties.offset.type, 'integer');
+  assert.equal(schemas.read_file.properties.limit.type, 'integer');
+  assert.deepEqual(schemas.search.required, ['pattern']);
+  assert.deepEqual(schemas.glob.required, ['pattern']);
   assert.deepEqual(schemas.execute_terminal_command.required, ['command']);
   assert.equal(schemas.execute_terminal_command.properties.cwd.type, 'string');
   assert.deepEqual(schemas.list_files.required, []);
