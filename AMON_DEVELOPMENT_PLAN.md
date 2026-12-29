@@ -145,7 +145,7 @@ Branch: `feature/ui`. The goal is to see what Amon is doing while it does it, an
 - [x] ✅ (see above) **Streaming:** the reply appears as it is written, instead of “Thinking...” followed by the whole reply at once.
 - [x] ✅ (K1, 629d489: marked + marked-terminal, 4 tests, 199/199 pass; real app: no raw ** or ``` left, list and code block formatted) **Markdown and syntax highlighting:** code appears colored and formatted.
 - [ ] **Live tool activity:** one line per tool (`✎ Writing src/app.ts`, `$ npm install ✓`), with long output collapsed and expandable.
-- [ ] **Diff before every edit:** added lines in green and removed lines in red, with Accept, Reject, and “Accept all in this task” under it.
+- [x] ✅ (D1, 67d4fdf + fix f322b03 for an empty context line found in the real app; real app: red/green hunk "@@ -12,7 +12,7 @@" before the edit, "Accept all in this task" auto-accepted the second file, both edits correct, CRLF kept; 202/202 pass) **Diff before every edit:** added lines in green and removed lines in red, with Accept, Reject, and “Accept all in this task” under it.
 - [x] ✅ (U1, 484c17e; real app: "groq:openai/gpt-oss-120b · 7725 tokens · ~\AppData\Local\Temp\…") **Status bar:** current model, token count for the session, and the working folder.
 - [x] ✅ (U1; real app: typing /cl lists /clear and /clear-memory; /help prints all five commands) **Slash command menu:** typing `/` shows the commands with a short description, plus a new `/help`.
 - [x] ✅ (U1; real app shows "You:" and "Amon:") **Role names:** `You` and `Amon` in different colors instead of `user:` and `agent:`.
