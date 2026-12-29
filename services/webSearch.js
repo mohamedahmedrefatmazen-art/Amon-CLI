@@ -46,6 +46,8 @@ export async function webSearch({ query, max_results = 5 } = {}, { signal } = {}
             }
             return `${summary || 'No answer text returned.'}\n\nSources:\n${sources.length ? sources.join('\n') : 'No web sources returned.'}`;
         } catch (error) {
+            // Esc stops the search; it is not a reason to try the next model.
+            if (signal?.aborted) return 'Web search cancelled by user.';
             lastFailure = `${error?.name === 'TimeoutError' ? 'timeout' : redact(error?.message || error, key)} (${model})`;
         }
     }
