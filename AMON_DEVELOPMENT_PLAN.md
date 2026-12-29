@@ -110,6 +110,14 @@ Branch: `feature/tools`. These are the tools Amon needs to work on real, existin
 | `git_commit` | Makes a commit | Needs approval, and never pushes |
 | `run_tests` | Runs the project’s test command | Detects the command from `package.json` |
 
+Tool progress:
+
+- [x] ✅ `edit_file` (E1, 111356b), see the `modify_file` item below.
+- [x] ✅ `read_file` ranges (R1, efb58e8): optional `offset`/`limit`, numbered lines plus a "lines X-Y of N" note; no arguments keeps the old behavior.
+- [x] ✅ `search` (R1, e0563c2 + b59b711): regex or word, `file:line: text`, optional path/glob/ignore_case, skips `node_modules`, `.git` and binary files, capped at 200 with a note.
+- [x] ✅ `glob` (R1, ca92265 + b59b711): sorted relative paths, `**` patterns, skips `node_modules` and `.git`, capped at 200 with a note. Registry now has 20 tools; 164/164 tests pass.
+- [ ] `git_status`, `git_diff`, `git_commit`, `run_tests` (G1, in progress).
+
 Also in this phase:
 
 - [ ] **Refresh the model lists for every provider** (`services/aiClient.js`: Groq, OpenRouter, Claude, Gemini, DeepSeek, Kimi, and `services/modelSelector.js`). Remove models the provider has deleted or retired, and add the current models. Check each one against the provider's live model list API, not from memory. Found in the Phase 1 smoke runs: every request first walks through dead or failing models (all Groq models, OpenRouter, Claude, then `gemini-3-flash-preview` and `gemma-4-31b-it`) before one answers, so Amon prints "Groq exhausted…" and is very slow. Done when a script lists each configured model as alive or gone, the lists contain only alive models, and a simple prompt gets its first answer from the first tier that has a key.
