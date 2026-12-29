@@ -276,6 +276,16 @@ test('executes a valid write including empty code', async () => {
     assert.deepEqual(write.mock.calls[0].arguments, [args, { signal: undefined }]);
 });
 
+test('emits running and done tool activity around a successful call', async () => {
+    provider = createMockProvider([toolCallReply('external', { value: 1 }), textReply('Done')]);
+    const events = [];
+    await new AmonKernel().run('Run external', { onTool: event => events.push(event) });
+    assert.deepEqual(events.map(({ id, name, status }) => ({ id, name, status })), [
+        { id: 'call_1', name: 'external', status: 'running' },
+        { id: 'call_1', name: 'external', status: 'done' },
+    ]);
+});
+
 test('allows an external tool without a schema', async () => {
     assert.equal(await runCall({}, [], 'external'), 'written');
     assert.equal(write.mock.callCount(), 1);

@@ -122,14 +122,20 @@ export class AmonKernel {
         }
     }
 
-    async run(userPrompt, { signal, onText } = {}) {
+    async run(userPrompt, { signal, onText, onTool } = {}) {
         const pending = new Set();
+        const activeTools = new Map();
         resetTaskApproval();
         beginTask();
         try {
-            return await this.#runTask(userPrompt, signal, pending, onText);
+            return await this.#runTask(userPrompt, signal, pending, onText, event => {
+                if (event.status === 'running') activeTools.set(event.id, event.name);
+                else activeTools.delete(event.id);
+                onTool?.(event);
+            });
         } catch (error) {
             if (isAbort(error, signal)) {
+                for (const [id, name] of activeTools) onTool?.({ id, name, status: 'cancelled', result: 'Cancelled by user' });
                 for (const id of pending) {
                     this.messages.push({ role: 'tool', tool_call_id: id, content: 'Cancelled by user' });
                 }
@@ -145,7 +151,7 @@ export class AmonKernel {
         }
     }
 
-    async #runTask(userPrompt, signal, pending, onText) {
+    async #runTask(userPrompt, signal, pending, onText, onTool) {
         this.#initialization ??= this.initializeMessages();
         await this.#initialization;
         signal?.throwIfAborted();
@@ -237,6 +243,8 @@ export class AmonKernel {
                     }
                     const toolName = toolCall.function.name;
                     let toolArgs;
+                    const emit = event => { try { onTool?.(event); } catch {} };
+                    emit({ id: toolCall.id, name: toolName, args: toolCall.function.arguments, status: 'running' });
                     try {
                         toolArgs = JSON.parse(toolCall.function.arguments?.trim() || '{}');
                     } catch (error) {
@@ -246,6 +254,7 @@ export class AmonKernel {
                             content: `Error: tool arguments are not valid JSON: ${error.message}`
                         });
                         pending.delete(toolCall.id);
+                        emit({ id: toolCall.id, name: toolName, status: 'error', result: `Error: tool arguments are not valid JSON` });
                         continue;
                     }
                     const toolFunc = toolsMap[toolName];
@@ -276,6 +285,9 @@ export class AmonKernel {
                     } else {
                         result = `Error: Tool ${toolName} not found.`;
                     }
+
+                    const status = typeof result === 'string' && result.startsWith('Action refused by user') ? 'refused' : typeof result === 'string' && result.startsWith('Error') ? 'error' : 'done';
+                    emit({ id: toolCall.id, name: toolName, args: toolArgs, status, result });
 
                     this.messages.push({
                         role: 'tool',

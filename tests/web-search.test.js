@@ -21,7 +21,6 @@ test('sends an OpenRouter web search request and returns deduplicated capped sou
       cite('Three', 'https://example.com/3'),
     ] } }] });
   });
-  const log = t.mock.method(console, 'log', () => {});
   const result = await webSearch({ query: 'latest release', max_results: 2 });
   assert.equal(request.url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(request.options.headers.authorization, 'Bearer test-secret-key');
@@ -31,7 +30,6 @@ test('sends an OpenRouter web search request and returns deduplicated capped sou
   assert.deepEqual(body.plugins, [{ id: 'web', max_results: 2 }]);
   assert.match(result, /A short answer\.[\s\S]*Sources:\n- One https:\/\/example\.com\/1\n- Two https:\/\/example\.com\/2$/);
   assert.doesNotMatch(result, /test-secret-key/);
-  assert.equal(log.mock.calls[0].arguments[0], 'Searching online: latest release');
 });
 
 test('falls back to the second model only, and reports the final failure', async t => {

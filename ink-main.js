@@ -17,6 +17,7 @@ import * as ai from "./services/ai.js";
 import { setForcedModel, getLastModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 import { renderMarkdown } from "./services/renderMarkdown.js";
+import { formatActivity, collapseOutput } from "./services/toolActivity.js";
 
 export { WELCOME_LINES };
 
@@ -63,6 +64,9 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isThinking, setIsThinking] = useState(false);
   const [streamText, setStreamText] = useState("");
+  const [activeTools, setActiveTools] = useState([]);
+  const [expandedTool, setExpandedTool] = useState(false);
+  const [latestToolOutput, setLatestToolOutput] = useState(null);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(getAvailableModels());
   const [selectedModel, setSelectedModel] = useState(startupModel.selected);
@@ -120,6 +124,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
       }
       return;
     }
+    if (isThinking && !pendingAction && key.ctrl && inputChar.toLowerCase() === 'o') { setExpandedTool(value => !value); return; }
     if (!canSubmit(isThinking, pendingAction)) return;
 
     if (slashMatches.length > 0) {
@@ -273,12 +278,23 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
 
     running.current = true;
     setStreamText("");
+    setLatestToolOutput(null);
+    setExpandedTool(false);
     setIsThinking(true);
     try {
-      const answer = await runTurn(kernel, userText, ai.getAbortSignal(), delta => {
+      const answer = await kernel.run(await buildMessageWithFileContext(userText), { signal: ai.getAbortSignal(), onTool: event => {
+        if (event.status === 'running') setActiveTools(previous => [...previous.filter(item => item.id !== event.id), event]);
+        else {
+          setActiveTools(previous => previous.filter(item => item.id !== event.id));
+          const output = event.result == null ? '' : String(event.result);
+          const finished = { role: 'tool', text: formatActivity(event), output };
+          setLatestToolOutput(finished);
+          setFinalizedHistory(previous => [...previous, finished]);
+        }
+      }, onText: delta => {
         if (delta === null) setStreamText("");
         else setStreamText(previous => previous + delta);
-      });
+      } });
       setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
     } finally {
       setStreamText("");
@@ -311,6 +327,8 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
       )
     ) : null,
     isThinking && streamText ? e(Text, { color: "magenta", bold: true }, `Amon: ${streamText}`) : null,
+    ...activeTools.map(tool => e(Text, { key: tool.id, color: "cyan" }, e(Spinner, { type: "dots" }), ` ${formatActivity(tool)}`)),
+    latestToolOutput && !pendingAction && (() => { const collapsed = collapseOutput(latestToolOutput.output, expandedTool); return e(Box, { flexDirection: "column" }, ...collapsed.lines.map((line, i) => e(Text, { key: i, dimColor: true }, `  ${line}`)), collapsed.more ? e(Text, { dimColor: true }, `  … ${collapsed.more} more lines (Ctrl+O to expand)`) : null); })(),
     isThinking && !streamText && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
     slashMatches.length > 0 && !isModelSelectorOpen ? e(
       Box, { flexDirection: "column", marginLeft: 2, marginBottom: 1 },

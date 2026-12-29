@@ -17,7 +17,6 @@ export async function webSearch({ query, max_results = 5 } = {}, { signal } = {}
     if (!key) return 'Error: web_search needs an OpenRouter key. Add it with amon key setup.';
 
     const limit = Math.max(1, Math.min(8, Number(max_results) || 5));
-    console.log(`Searching online: ${query}`);
     let lastFailure = 'unknown error';
     for (const model of openrouter_model_list.slice(0, MODELS_TO_TRY)) {
         const timeout = AbortSignal.timeout(TIMEOUT_MS);
