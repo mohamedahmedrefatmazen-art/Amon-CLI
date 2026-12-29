@@ -159,11 +159,28 @@ export class AmonKernel {
         }
         const warnings = [];
         const actions = [];
+        const searchSources = [];
         const finish = async content => {
             if (actions.length) {
                 await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`, signal, warnings);
             }
-            return warnings.length ? [...warnings, content].join('\n') : content;
+            const answer = warnings.length ? [...warnings, content].join('\n') : content;
+            if (answer === 'Stopped.' || /^Error:/i.test(answer) || !searchSources.length) return answer;
+            const missing = [];
+            const seen = new Set();
+            for (const line of searchSources) {
+                const url = line.match(/\S+$/)?.[0];
+                if (!url || seen.has(url)) continue;
+                seen.add(url);
+                if (!answer.includes(url)) {
+                    missing.push(line);
+                    if (missing.length >= 8) break;
+                }
+            }
+            if (!missing.length) return answer;
+            const block = `\n\nSources:\n${missing.join('\n')}`;
+            onText?.(block);
+            return answer + block;
         };
 
         let systemPrompt = await this.getSystemPrompt();
@@ -262,6 +279,10 @@ export class AmonKernel {
                         tool_call_id: toolCall.id,
                         content: typeof result === 'string' ? result : JSON.stringify(result)
                     });
+                    if (toolName === 'web_search' && typeof result === 'string') {
+                        const sources = result.match(/(?:^|\n)Sources:\n((?:- .+(?:\n|$))+)/)?.[1];
+                        if (sources) searchSources.push(...sources.trimEnd().split('\n'));
+                    }
                     pending.delete(toolCall.id);
                 }
                 if (refusedTool) {

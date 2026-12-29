@@ -11,6 +11,7 @@ mock.module('../services/config-service.js', { namedExports: { getConfig } });
 const saveSession = mock.fn();
 const loadSession = mock.fn(async () => []);
 const write = mock.fn(() => 'written');
+const webSearch = mock.fn(() => 'Search summary\n\nSources:\n- Alpha https://a.test\n- Beta https://b.test');
 const getToolDefinitions = mock.fn(() => [writeFileContent]);
 class AllModelsFailedError extends Error {}
 const beginTask = mock.fn();
@@ -20,7 +21,7 @@ mock.module('../services/aiClient.js', {
 });
 mock.module('../kernel/registry.js', {
     namedExports: {
-        getTools: () => ({ write_file_content: write, modify_project_structure: write, external: write }),
+        getTools: () => ({ write_file_content: write, modify_project_structure: write, external: write, web_search: webSearch }),
         getToolDefinitions,
     },
 });
@@ -338,4 +339,37 @@ test('summary model warning reaches the final answer', async () => {
         textReply('Done'), { ...textReply('{}'), _amonModelWarning: 'Model changed' },
     ]);
     assert.equal(await new AmonKernel().run('Write'), 'Warning: Model changed\nDone');
+});
+
+test('appends sources from web_search and streams the appended block', async () => {
+    provider = createMockProvider([toolCallReply('web_search', { query: 'facts' }), textReply('Here is the answer.')]);
+    const chunks = [];
+    assert.equal(await new AmonKernel().run('Search', { onText: text => chunks.push(text) }),
+        'Here is the answer.\n\nSources:\n- Alpha https://a.test\n- Beta https://b.test');
+    assert.equal(chunks.at(-1), '\n\nSources:\n- Alpha https://a.test\n- Beta https://b.test');
+});
+
+test('does not append URLs already present in the answer', async () => {
+    provider = createMockProvider([toolCallReply('web_search', {}), textReply('Links: https://a.test and https://b.test')]);
+    assert.equal(await new AmonKernel().run('Search'), 'Links: https://a.test and https://b.test');
+});
+
+test('deduplicates sources by URL across searches', async () => {
+    let searches = 0;
+    webSearch.mock.mockImplementation(() => searches++ === 0
+        ? 'First\n\nSources:\n- Alpha https://a.test\n- Beta https://b.test'
+        : 'Second\n\nSources:\n- Alpha again https://a.test\n- Gamma https://c.test');
+    provider = createMockProvider([
+        toolCallReply('web_search', {}, 'search1'), toolCallReply('web_search', {}, 'search2'), textReply('Answer'),
+    ]);
+    assert.equal(await new AmonKernel().run('Search'),
+        'Answer\n\nSources:\n- Alpha https://a.test\n- Beta https://b.test\n- Gamma https://c.test');
+});
+
+test('ignores search errors and empty source results', async () => {
+    for (const result of ['Error: web search failed', 'Summary\n\nSources:\nNo web sources returned.']) {
+        webSearch.mock.mockImplementationOnce(() => result);
+        provider = createMockProvider([toolCallReply('web_search', {}), textReply('Answer')]);
+        assert.equal(await new AmonKernel().run('Search'), 'Answer');
+    }
 });
