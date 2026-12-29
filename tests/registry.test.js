@@ -19,7 +19,7 @@ mock.module('../services/approvalGate.js', {
   exports: { requestApproval: () => assert.fail('Unexpected approval prompt') },
 });
 mock.module('../services/aiClient.js', {
-  exports: { createChatCompletionWithFallback: () => assert.fail('Unexpected model call'), gemini_model_list: ['test-model'] },
+  exports: { createChatCompletionWithFallback: () => assert.fail('Unexpected model call'), openrouter_model_list: ['test-model'] },
 });
 const invokedTools = [];
 mock.module('../services/git-tools.js', { exports: {
