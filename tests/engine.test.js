@@ -185,10 +185,12 @@ test('a refusal skips remaining calls and ends the turn without another model re
     reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'b').choices[0].message.tool_calls);
     provider = createMockProvider([reply]);
 
-    const result = await new AmonKernel().run('Write a file');
+    const events = [];
+    const result = await new AmonKernel().run('Write a file', { onTool: event => events.push(event) });
     assert.equal(result, 'Okay, I did not run write_file_content. Tell me what you want to do instead.');
     assert.equal(provider.calls.length, 1);
     assert.equal(write.mock.callCount(), 1);
+    assert.deepEqual(events.map(event => event.status), ['running', 'refused']);
     assert.equal(saveSession.mock.callCount(), 1);
     const [messages] = saveSession.mock.calls[0].arguments;
     assert.deepEqual(messages.slice(-3), [
@@ -261,7 +263,9 @@ test('returns one tool error for malformed JSON and continues the session', asyn
     reply.choices[0].message.tool_calls[0].function.arguments = '{not json';
     provider = createMockProvider([reply, textReply('Done')]);
 
-    assert.equal(await new AmonKernel().run('Write a file'), 'Done');
+    const events = [];
+    assert.equal(await new AmonKernel().run('Write a file', { onTool: event => events.push(event) }), 'Done');
+    assert.deepEqual(events.map(event => event.status), ['running', 'error']);
     const results = provider.calls.at(-1).messages.filter(message => message.role === 'tool');
     assert.equal(results.length, 1);
     assert.equal(results[0].tool_call_id, 'call_1');
@@ -326,13 +330,15 @@ for (const stage of ['tool', 'retrieval']) {
         reply.choices[0].message.tool_calls.push(...toolCallReply('external', {}, 'next').choices[0].message.tool_calls);
         provider = createMockProvider([reply]);
         const kernel = new AmonKernel();
-        const run = kernel.run(stage === 'tool' ? 'Try' : 'DGA', { signal: controller.signal });
+        const events = [];
+        const run = kernel.run(stage === 'tool' ? 'Try' : 'DGA', { signal: controller.signal, onTool: event => events.push(event) });
         await started.promise;
         const start = performance.now();
         controller.abort();
         assert.equal(await run, 'Stopped.');
         assert.ok(performance.now() - start < 500);
         if (stage === 'tool') {
+            assert.deepEqual(events.map(event => event.status), ['running', 'cancelled']);
             assert.equal(write.mock.calls.at(-1).arguments[1].signal, controller.signal);
             assert.deepEqual(kernel.messages.slice(-2), ['first', 'next'].map(tool_call_id => ({
                 role: 'tool', tool_call_id, content: 'Cancelled by user',
