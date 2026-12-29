@@ -17,6 +17,8 @@ mock.module('../services/aiClient.js', { exports: {
   gemini_model_list: ['gemini-3.1-flash-lite'],
   deepseek_model_list: [],
   kimi_model_list: [],
+  getDisabledProviders: () => new Set(),
+  isModelUsable: () => true,
   setForcedModel: (provider, name) => forced.push([provider, name]),
   getLastModel: () => null,
 } });
@@ -32,7 +34,7 @@ for (const [module, names] of Object.entries({
   mock.module(`../${module}.js`, { exports: Object.fromEntries(names.map(name => [name, null])) });
 }
 
-const { resolveSavedModel, modelLabel } = await import('../services/modelSelector.js');
+const { resolveSavedModel, modelLabel, modelPickerEmptyMessage } = await import('../services/modelSelector.js');
 const { restoreSavedModel } = await import('../ink-main.js');
 
 const available = { gemini: ['gemini-3.1-flash-lite'], groq: ['openai/gpt-oss-120b'] };
@@ -61,6 +63,11 @@ test('the status label prefers the model that really answered', () => {
   assert.equal(modelLabel(null, null), 'auto');
   assert.equal(modelLabel(null, 'groq:openai/gpt-oss-120b'), 'groq:openai/gpt-oss-120b (selected)');
   assert.equal(modelLabel('gemini:gemini-3.1-flash-lite', 'groq:openai/gpt-oss-120b'), 'gemini:gemini-3.1-flash-lite');
+});
+
+test('empty model picker has a setup hint and populated picker has no empty message', () => {
+  assert.equal(modelPickerEmptyMessage({}), 'No models available. Add a key with amon key setup.');
+  assert.equal(modelPickerEmptyMessage({ groq: ['openai/gpt-oss-120b'] }), null);
 });
 
 test('startup forces a valid saved model and deletes an invalid one', () => {

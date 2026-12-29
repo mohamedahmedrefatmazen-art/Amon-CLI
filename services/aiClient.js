@@ -80,6 +80,13 @@ export function resetModelHealth() {
     unavailableModels.clear();
 }
 
+// Picker health excludes session-wide key/model failures, but deliberately
+// ignores temporary cooldowns so those models return to the picker.
+export function isModelUsable(provider, model) {
+    const normalizedProvider = ['claude', 'anthropic'].includes(provider.toLowerCase()) ? 'anthropic' : provider.toLowerCase();
+    return !rejectedProviders.has(normalizedProvider) && !unavailableModels.has(`${normalizedProvider}:${model}`);
+}
+
 function statusOf(error) {
     return Number(error?.status ?? error?.response?.status);
 }

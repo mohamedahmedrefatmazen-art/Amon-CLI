@@ -71,7 +71,7 @@ test('Ink blocks chat submission during a turn or pending approval', async () =>
     'ai/prompts': ['getBlueprintPrompt'],
     'services/file-executer': ['getCurrentProjectPath', 'saveSession'],
     'services/clearToken': ['handleClearCommand'],
-    'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel'],
+    'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel', 'modelPickerEmptyMessage'],
     'services/config-service': ['setConfig', 'getConfig', 'deleteConfig'],
     'services/usageTracker': ['getStats'],
     'services/clearHistory': ['clearHistory'],

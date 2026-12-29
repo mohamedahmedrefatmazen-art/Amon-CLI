@@ -8,7 +8,7 @@ import { PROJECT_ROOT } from "./config.js";
 import { buildMessageWithFileContext } from "./services/extractFiles.js";
 import { getCurrentProjectPath, saveSession } from "./services/file-executer.js";
 import { handleClearCommand } from "./services/clearToken.js";
-import { getAvailableModels, resolveSavedModel, modelLabel } from "./services/modelSelector.js";
+import { getAvailableModels, resolveSavedModel, modelLabel, modelPickerEmptyMessage } from "./services/modelSelector.js";
 import { setConfig, getConfig, deleteConfig } from "./services/config-service.js";
 import { getStats } from "./services/usageTracker.js";
 import { clearHistory } from "./services/clearHistory.js";
@@ -292,6 +292,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
       Box,
       { flexDirection: "column", marginLeft: 2, marginBottom: 1 },
       e(Text, { color: "blue", bold: true }, "Select a model:"),
+      modelPickerEmptyMessage(availableModels) ? e(Text, { color: "gray" }, modelPickerEmptyMessage(availableModels)) : null,
       ...modelOptions.map((model, i) =>
         e(
           Text,

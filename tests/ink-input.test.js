@@ -12,7 +12,7 @@ for (const [module, names] of Object.entries({
   config: ['PROJECT_ROOT'],
   'services/approvalGate': ['setApprovalHandler'],
   'services/clearToken': ['handleClearCommand'],
-  'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel'],
+  'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel', 'modelPickerEmptyMessage'],
   'services/config-service': ['setConfig', 'getConfig', 'deleteConfig'],
   'services/usageTracker': ['getStats'],
   'services/clearHistory': ['clearHistory'],
