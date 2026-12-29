@@ -301,7 +301,7 @@ async function withDeadline(call, signal, timeoutMs) {
 }
 
 export async function createChatCompletionWithFallback({
-    messages, tools, signal, now = Date.now, timeoutMs = MODEL_CALL_TIMEOUT_MS,
+    messages, tools, signal, onText, now = Date.now, timeoutMs = MODEL_CALL_TIMEOUT_MS,
 }) {
     signal?.throwIfAborted();
     const task = activeTask;
@@ -318,11 +318,11 @@ export async function createChatCompletionWithFallback({
         };
     }
 
-    function invoke(provider, model, callSignal) {
-        if (provider === 'anthropic') return callAnthropic(request, clients.anthropicKey, model, callSignal);
-        if (provider === 'gemini') return callGemini(request, clients.geminiKey, model, callSignal);
+    function invoke(provider, model, callSignal, textCallback) {
+        if (provider === 'anthropic') return callAnthropic(request, clients.anthropicKey, model, callSignal, textCallback, timeoutMs);
+        if (provider === 'gemini') return callGemini(request, clients.geminiKey, model, callSignal, textCallback, timeoutMs);
         if (provider === 'ollama') return callOllama(request.messages, model);
-        return clients[provider].chat.completions.create({ ...request, model }, { signal: callSignal });
+        return clients[provider].chat.completions.create({ ...request, model, ...(onText ? { stream: true, stream_options: { include_usage: true } } : {}) }, { signal: callSignal });
     }
 
     let lastError;
@@ -356,13 +356,52 @@ export async function createChatCompletionWithFallback({
                 console.log(chalk.magenta('Trying ' + label + '...'));
                 announced = true;
             }
+            let streamed = false;
             try {
-                const res = await withDeadline(s => invoke(provider, model, s), signal, timeoutMs);
+                const streamText = onText ? delta => { if (delta) { streamed = true; onText(delta); } } : undefined;
+                let res;
+                if (!onText) res = await withDeadline(s => invoke(provider, model, s), signal, timeoutMs);
+                else if (provider === 'anthropic' || provider === 'gemini') {
+                    // Provider adapters consume their event stream and expose text as it arrives.
+                    res = await invoke(provider, model, signal, streamText);
+                } else {
+                    const stream = await withDeadline(s => invoke(provider, model, s), signal, timeoutMs);
+                    const assembled = new Map();
+                    const textParts = [];
+                    let role = 'assistant';
+                    let usage;
+                    let finish_reason;
+                    const iterator = stream[Symbol.asyncIterator]();
+                    while (true) {
+                        const next = await withDeadline(() => iterator.next(), signal, timeoutMs);
+                        if (next.done) break;
+                        const chunk = next.value;
+                        signal?.throwIfAborted();
+                        const choice = chunk.choices?.[0];
+                        const delta = choice?.delta;
+                        if (delta?.role) role = delta.role;
+                        if (delta?.content) { textParts.push(delta.content); streamText(delta.content); }
+                        if (choice?.finish_reason) finish_reason = choice.finish_reason;
+                        for (const call of delta?.tool_calls ?? []) {
+                            const item = assembled.get(call.index) ?? { id: '', type: 'function', function: { name: '', arguments: '' } };
+                            if (call.id) item.id = call.id;
+                            if (call.function?.name) item.function.name += call.function.name;
+                            if (call.function?.arguments) item.function.arguments += call.function.arguments;
+                            assembled.set(call.index, item);
+                        }
+                        if (chunk.usage) usage = { prompt_tokens: chunk.usage.prompt_tokens, completion_tokens: chunk.usage.completion_tokens };
+                    }
+                    const message = { role, content: textParts.length ? textParts.join('') : null };
+                    res = { choices: [{ message, ...(finish_reason ? { finish_reason } : {}) }], usage };
+                    const calls = [...assembled.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
+                    if (calls.length) res.choices[0].message.tool_calls = calls;
+                }
                 signal?.throwIfAborted();
                 recordUsage({ model, provider, inputTokens: res.usage?.prompt_tokens, outputTokens: res.usage?.completion_tokens });
                 return answered(task, res, provider, model);
             } catch (error) {
                 if (signal?.aborted) throw error;
+                if (onText && streamed) onText(null);
                 const kind = classifyFailure(error);
                 const status = statusOf(error);
                 const message = String(error?.message || error || 'Unknown error');

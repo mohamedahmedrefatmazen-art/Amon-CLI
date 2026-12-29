@@ -98,8 +98,8 @@ function convertGeminiResponseToOpenAIShape(response) {
     };
 
     const parts = candidate?.content?.parts || [];
-    const textPart = parts.find(p => p.text);
-    if (textPart) message.content = textPart.text;
+    const textParts = parts.filter(p => typeof p.text === 'string');
+    if (textParts.length) message.content = textParts.map(p => p.text).join('');
 
     const functionCalls = parts.filter(p => p.functionCall);
     if (functionCalls.length > 0) {
@@ -118,7 +118,21 @@ function convertGeminiResponseToOpenAIShape(response) {
     return { choices: [{ message, finish_reason }] };
 }
 
-export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.1-flash-lite", signal) {
+async function withIdleLimit(promise, timeoutMs, signal) {
+    let timer;
+    let abort;
+    try {
+        const cancelled = new Promise((_, reject) => {
+            abort = () => reject(signal.reason ?? new DOMException('Stopped', 'AbortError'));
+            signal?.addEventListener('abort', abort, { once: true });
+        });
+        return await Promise.race([promise, cancelled, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new DOMException('Stream idle timeout', 'TimeoutError')), timeoutMs);
+        })]);
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+
+export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.1-flash-lite", signal, onText, timeoutMs = 45_000) {
     signal?.throwIfAborted();
     const client = getGeminiClient(apiKey);
     const { systemInstruction, history } = convertMessagesForGemini(messages);
@@ -128,6 +142,29 @@ export async function callGemini({ messages, tools }, apiKey, model = "gemini-3.
         systemInstruction: systemInstruction ? { text: systemInstruction } : undefined
     });
     const geminiTools = convertToolsToGeminiFormat(tools);
+    if (onText) {
+        const stream = await withIdleLimit(modelInstance.generateContentStream({
+            contents: history,
+            tools: geminiTools.length > 0 ? geminiTools : undefined,
+        }, { signal }), timeoutMs, signal);
+        const parts = [];
+        const iterator = stream.stream[Symbol.asyncIterator]();
+        while (true) {
+            const next = await withIdleLimit(iterator.next(), timeoutMs, signal);
+            if (next.done) break;
+            const chunk = next.value;
+            signal?.throwIfAborted();
+            const candidateParts = chunk.candidates?.[0]?.content?.parts ?? [];
+            parts.push(...candidateParts);
+            for (const part of candidateParts) if (part.text) onText(part.text);
+        }
+        const finalResponse = await stream.response;
+        const finalParts = finalResponse.candidates?.[0]?.content?.parts ?? parts;
+        const result = convertGeminiResponseToOpenAIShape({ ...finalResponse, candidates: finalResponse.candidates?.length ? finalResponse.candidates : [{ content: { parts: finalParts } }] });
+        const usage = finalResponse.usageMetadata;
+        if (usage) result.usage = { prompt_tokens: usage.promptTokenCount, completion_tokens: usage.candidatesTokenCount };
+        return result;
+    }
     const request = modelInstance.generateContent({
         contents: history,
         tools: geminiTools.length > 0 ? geminiTools : undefined,

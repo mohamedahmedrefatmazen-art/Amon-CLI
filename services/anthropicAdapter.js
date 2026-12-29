@@ -100,23 +100,55 @@ function convertAnthropicResponseToOpenAIShape(anthropicResponse) {
 
     const finish_reason = anthropicResponse.stop_reason === "tool_use" ? "tool_calls" : "stop";
 
-    return { model: anthropicResponse.model, choices: [{ message, finish_reason }] };
+    const result = { model: anthropicResponse.model, choices: [{ message, finish_reason }] };
+    if (anthropicResponse.usage) result.usage = {
+        prompt_tokens: anthropicResponse.usage.input_tokens,
+        completion_tokens: anthropicResponse.usage.output_tokens,
+    };
+    return result;
 }
 
 // --- The actual call, in your existing shape: takes {messages, tools}, returns OpenAI-shaped response ---
-export async function callAnthropic({ messages, tools }, apiKey, model = "claude-sonnet-5", signal) {
+async function withIdleLimit(promise, timeoutMs, signal) {
+    let timer;
+    let abort;
+    try {
+        const cancelled = new Promise((_, reject) => {
+            abort = () => reject(signal.reason ?? new DOMException('Stopped', 'AbortError'));
+            signal?.addEventListener('abort', abort, { once: true });
+        });
+        return await Promise.race([promise, cancelled, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new DOMException('Stream idle timeout', 'TimeoutError')), timeoutMs);
+        })]);
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+
+export async function callAnthropic({ messages, tools }, apiKey, model = "claude-sonnet-5", signal, onText, timeoutMs = 45_000) {
     signal?.throwIfAborted();
     const client = getAnthropicClient(apiKey);
     const { system, messages: anthropicMessages } = convertMessagesForAnthropic(messages);
     const anthropicTools = convertToolsToAnthropicFormat(tools);
 
-    const pending = client.messages.create({
+    const params = {
         model,
         max_tokens: 8000,
         system,
         messages: anthropicMessages,
         tools: anthropicTools,
-    }, { signal });
+    };
+    if (onText) {
+        const stream = await withIdleLimit(Promise.resolve(client.messages.stream(params, { signal })), timeoutMs, signal);
+        const iterator = stream[Symbol.asyncIterator]();
+        while (true) {
+            const next = await withIdleLimit(iterator.next(), timeoutMs, signal);
+            if (next.done) break;
+            const event = next.value;
+            signal?.throwIfAborted();
+            if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') onText(event.delta.text);
+        }
+        return convertAnthropicResponseToOpenAIShape(await withIdleLimit(stream.finalMessage(), timeoutMs, signal));
+    }
+    const pending = client.messages.create(params, { signal });
     if (!signal) return convertAnthropicResponseToOpenAIShape(await pending);
 
     const cancelled = Promise.withResolvers();

@@ -121,11 +121,11 @@ export class AmonKernel {
         }
     }
 
-    async run(userPrompt, { signal } = {}) {
+    async run(userPrompt, { signal, onText } = {}) {
         const pending = new Set();
         beginTask();
         try {
-            return await this.#runTask(userPrompt, signal, pending);
+            return await this.#runTask(userPrompt, signal, pending, onText);
         } catch (error) {
             if (isAbort(error, signal)) {
                 for (const id of pending) {
@@ -142,7 +142,7 @@ export class AmonKernel {
         }
     }
 
-    async #runTask(userPrompt, signal, pending) {
+    async #runTask(userPrompt, signal, pending, onText) {
         this.#initialization ??= this.initializeMessages();
         await this.#initialization;
         signal?.throwIfAborted();
@@ -188,6 +188,7 @@ export class AmonKernel {
                 signal,
                 messages: this.messages,
                 tools: tools,
+                onText,
             });
 
             if (!response?.choices?.[0]?.message?.tool_calls?.length) signal?.throwIfAborted();
@@ -200,6 +201,7 @@ export class AmonKernel {
             this.messages.push(message);
 
             if (message.tool_calls && message.tool_calls.length > 0) {
+                onText?.(null);
                 for (const call of message.tool_calls) pending.add(call.id);
                 let refusedTool;
                 for (const toolCall of message.tool_calls) {

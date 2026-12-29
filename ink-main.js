@@ -26,9 +26,9 @@ export function isExitCommand(text) {
   return /^(exit|quit)$/i.test(text.trim());
 }
 
-export async function runTurn(kernel, text, signal) {
+export async function runTurn(kernel, text, signal, onText) {
   const content = await buildMessageWithFileContext(text);
-  return kernel.run(content, { signal });
+  return kernel.run(content, { signal, ...(onText ? { onText } : {}) });
 }
 
 // Reuse the model chosen with /model in an earlier session if it still exists;
@@ -60,6 +60,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
   const [suggestions, setSuggestions] = useState([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isThinking, setIsThinking] = useState(false);
+  const [streamText, setStreamText] = useState("");
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(getAvailableModels());
   const [selectedModel, setSelectedModel] = useState(startupModel.selected);
@@ -262,11 +263,16 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
     setFinalizedHistory((prev) => [...prev, { role: "user", text: userText }]);
 
     running.current = true;
+    setStreamText("");
     setIsThinking(true);
     try {
-      const answer = await runTurn(kernel, userText, ai.getAbortSignal());
+      const answer = await runTurn(kernel, userText, ai.getAbortSignal(), delta => {
+        if (delta === null) setStreamText("");
+        else setStreamText(previous => previous + delta);
+      });
       setFinalizedHistory((prev) => [...prev, { role: "agent", text: answer }]);
     } finally {
+      setStreamText("");
       running.current = false;
       setIsThinking(false);
       setLastModel(getLastModel());
@@ -294,7 +300,8 @@ function App({ initialMessages, startupModel = { selected: null, notice: null } 
         )
       )
     ) : null,
-    isThinking && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
+    isThinking && streamText ? e(Text, { color: "white" }, `agent: ${streamText}`) : null,
+    isThinking && !streamText && !pendingAction ? e(Text, { color: "yellow" }, e(Spinner, { type: "dots" }), " Thinking...") : null,
     suggestions.length > 0
       ? e(
         Box,
