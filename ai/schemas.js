@@ -184,6 +184,23 @@ export const readFileTool = {
         },
     },
 };
+export const searchTool = {
+    type: 'function',
+    function: {
+        name: 'search',
+        description: 'Search project text files with a regular expression; results include file paths and line numbers.',
+        parameters: {
+            type: 'object',
+            properties: {
+                pattern: { type: 'string', description: 'Regular expression to find in file lines.' },
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+                glob: { type: 'string', description: 'Optional file glob, such as **/*.js.' },
+                ignore_case: { type: 'boolean', description: 'Match without regard to case.' },
+            },
+            required: ['pattern'],
+        },
+    },
+};
 export const readFolderTool = {
     type: 'function',
     function: {

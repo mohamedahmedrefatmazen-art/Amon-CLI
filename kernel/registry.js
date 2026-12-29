@@ -1,5 +1,5 @@
 import * as schemas from '../ai/schemas.js';
-import { createDirectory, createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, editFile, readFile, readFolder, modifyProjectStructure } from '../services/file-executer.js';
+import { createDirectory, createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, editFile, readFile, readFolder, searchFiles, modifyProjectStructure } from '../services/file-executer.js';
 import { executeCommand } from '../services/commandExecutor.js';
 import { readFigmaDesign } from '../services/figmaClient.js';
 import { applyDgaStandard } from '../services/dgaApply.js';
@@ -44,6 +44,7 @@ initMcp();
 const toolSets = {
     core: {
         read_file: (args, ctx) => readFile(args, ctx),
+        search: (args, ctx) => searchFiles(args, ctx),
         list_files: (args, ctx) => listFiles(args, ctx),
         list_project_structure: (args, ctx) => listProjectStructure(args, ctx),
         execute_terminal_command: (args, ctx) => executeCommand(args, ctx),

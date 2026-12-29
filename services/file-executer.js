@@ -384,6 +384,73 @@ export async function readFile(args) {
     return `Error: file "${filePath}" could not be read: ${error.message}`;
   }
 }
+
+function globToRegExp(pattern) {
+  const normalized = pattern.replaceAll('\\', '/');
+  let source = '';
+  for (let i = 0; i < normalized.length; i++) {
+    const char = normalized[i];
+    if (char === '*' && normalized[i + 1] === '*') {
+      i++;
+      if (normalized[i + 1] === '/') { i++; source += '(?:.*/)?'; }
+      else source += '.*';
+    } else if (char === '*') source += '[^/]*';
+    else if (char === '?') source += '[^/]';
+    else source += char.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`);
+}
+
+async function collectFiles(root, current = root) {
+  const entries = await fs.readdir(current, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const target = path.join(current, entry.name);
+    if ((await fs.lstat(target)).isSymbolicLink()) continue;
+    if (entry.isDirectory()) files.push(...await collectFiles(root, target));
+    else if (entry.isFile()) files.push(target);
+  }
+  return files;
+}
+
+export async function searchFiles({ pattern, path: searchPath = '.', glob, ignore_case = false } = {}) {
+  if (typeof pattern !== 'string' || !pattern) return 'Error: pattern must be a non-empty string.';
+  let expression;
+  try { expression = new RegExp(pattern, ignore_case ? 'i' : ''); }
+  catch (error) { return `Error: invalid search pattern: ${error.message}`; }
+  const { resolved: base, error } = await resolveInsideProject(searchPath);
+  if (error) return error;
+  try {
+    const stats = await fs.stat(base);
+    const candidates = stats.isDirectory() ? await collectFiles(currentProjectPath, base) : [base];
+    const matcher = glob ? globToRegExp(glob) : null;
+    const found = [];
+    for (const file of candidates) {
+      const relative = path.relative(currentProjectPath, file).replaceAll('\\', '/');
+      const scoped = path.relative(base, file).replaceAll('\\', '/');
+      if (matcher && !matcher.test(scoped)) continue;
+      let bytes;
+      try { bytes = await fs.readFile(file); } catch { continue; }
+      if (bytes.includes(0)) continue;
+      const lines = bytes.toString('utf8').split(/\r\n|\n|\r/);
+      for (let index = 0; index < lines.length; index++) {
+        if (expression.test(lines[index])) {
+          found.push(`${relative}:${index + 1}: ${lines[index]}`);
+          if (found.length > 200) break;
+        }
+      }
+      if (found.length > 200) break;
+    }
+    const capped = found.length > 200;
+    const results = found.slice(0, 200);
+    if (!results.length) return 'No matches found.';
+    return `${results.join('\n')}${capped ? '\n[Results capped at 200 matches.]' : ''}`;
+  } catch (failure) {
+    return `Error: could not search ${searchPath}: ${failure.message}`;
+  }
+}
+
 export async function readFolder(args){
   let folderPath;
   if (typeof args === 'string') {
