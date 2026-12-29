@@ -216,6 +216,74 @@ export const globTool = {
         },
     },
 };
+
+export const gitStatusTool = {
+    type: 'function',
+    function: {
+        name: 'git_status',
+        description: 'Shows the Git status of the project. This is read-only and does not require approval.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+            },
+            required: [],
+        },
+    },
+};
+
+export const gitDiffTool = {
+    type: 'function',
+    function: {
+        name: 'git_diff',
+        description: 'Shows a Git diff for the project or selected paths. This is read-only and does not require approval.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+                staged: { type: 'boolean', description: 'Show the staged diff instead of the unstaged diff.' },
+                file: { type: 'string', description: 'Optional file path to include in the diff.' },
+            },
+            required: [],
+        },
+    },
+};
+
+export const gitCommitTool = {
+    type: 'function',
+    function: {
+        name: 'git_commit',
+        description: 'Requires user approval to create a local Git commit. It never pushes to a remote.',
+        parameters: {
+            type: 'object',
+            properties: {
+                message: { type: 'string', description: 'Commit message.' },
+                files: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Optional file paths to stage before committing. If omitted, commits only already staged changes.',
+                },
+            },
+            required: ['message'],
+        },
+    },
+};
+
+export const runTestsTool = {
+    type: 'function',
+    function: {
+        name: 'run_tests',
+        description: 'Runs a test script declared in the project package.json through the approved command runner.',
+        parameters: {
+            type: 'object',
+            properties: {
+                script: { type: 'string', description: 'Optional npm script name; defaults to test.' },
+            },
+            required: [],
+        },
+    },
+};
+
 export const readFolderTool = {
     type: 'function',
     function: {
