@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
@@ -10,9 +10,17 @@ mock.module('../services/approvalGate.js', { exports: { requestApproval } });
 
 const originalDir = process.cwd();
 const root = makeTempDir();
-after(() => {
+after(async () => {
   process.chdir(originalDir);
-  removeTempDir(root);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      removeTempDir(root);
+      break;
+    } catch (error) {
+      if (attempt >= 50 || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+      await delay(100);
+    }
+  }
 });
 process.chdir(root);
 const { executeCommand } = await import('../services/commandExecutor.js');
@@ -50,25 +58,47 @@ test('an approved command with a nonzero exit reports failure', async () => {
   assert.match(result, /^Command failed with error/);
 });
 
-test('abort stops a running command promptly', { timeout: 6000 }, async () => {
+test('abort kills the child process promptly', { timeout: 12000 }, async () => {
   const controller = new AbortController();
   requestApproval.mock.mockImplementationOnce(async () => true);
-  const command = `node -e "require('fs').writeFileSync('pid', String(process.pid)); setTimeout(()=>{}, 60000)"`;
+  const command = `node -e "const fs=require('fs'); fs.writeFileSync('pid', String(process.pid)); const timer=setInterval(()=>{if(fs.existsSync('stop-child')) clearInterval(timer)}, 50)"`;
   const pending = executeCommand({ command }, { signal: controller.signal });
   let pid;
   try {
-    for (let i = 0; i < 100 && !existsSync('pid'); i++) await delay(20);
+    for (let i = 0; i < 250 && !existsSync('pid'); i++) await delay(20);
     pid = Number(readFileSync('pid', 'utf8'));
     assert.ok(pid > 0);
-    const start = performance.now();
+    const abortedAt = performance.now();
     controller.abort();
     assert.equal(await pending, 'Command cancelled by user.');
-    assert.ok(performance.now() - start < 2000);
-    if (process.platform === 'win32') assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.ok(performance.now() - abortedAt < 5000);
+    const childExitedBy = performance.now() + 5000;
+    let childExited = false;
+    while (performance.now() < childExitedBy) {
+      try {
+        process.kill(pid, 0);
+        await delay(50);
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+        childExited = true;
+        break;
+      }
+    }
+    assert.equal(childExited, true, `child process ${pid} remained alive after abort`);
   } finally {
     controller.abort();
     if (pid > 0) {
-      try { process.kill(pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      writeFileSync(join(root, 'stop-child'), 'stop');
+      const cleanupBy = performance.now() + 5000;
+      while (performance.now() < cleanupBy) {
+        try {
+          process.kill(pid, 0);
+          await delay(50);
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+          break;
+        }
+      }
     }
   }
 });

@@ -1,4 +1,4 @@
-import { exec, spawnSync } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { PROJECT_ROOT } from "../config.js";
@@ -15,19 +15,29 @@ export async function executeCommand({ command, cwd }, { signal } = {}) {
   }
 
   let child;
-  // On Windows exec kills cmd.exe alone. Stop its tree before exec kills the shell.
+  let resolveAbort;
+  const aborted = new Promise(resolve => { resolveAbort = resolve; });
   const stopTree = () => {
     if (child?.pid && child.exitCode === null) {
-      spawnSync(path.join(process.env.SystemRoot, "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 1000 });
+      if (process.platform === "win32") {
+        const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+        execFile(path.join(systemRoot, "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, error => {
+          if (error) child.kill();
+          resolveAbort();
+        });
+      } else {
+        child.kill("SIGKILL");
+        resolveAbort();
+      }
+    } else {
+      resolveAbort();
     }
   };
-  if (process.platform === "win32") signal?.addEventListener("abort", stopTree, { once: true });
   try {
     const targetDirectory = cwd ? path.resolve(PROJECT_ROOT, cwd) : PROJECT_ROOT;
     console.log(`Executing Shell Command: "${command}" in ${targetDirectory}...`);
 
     const running = execPromise(command, {
-      signal,
       cwd: targetDirectory,
       timeout: 180000,
       env: { ...process.env },
@@ -35,7 +45,22 @@ export async function executeCommand({ command, cwd }, { signal } = {}) {
     });
 
     child = running.child;
-    const { stdout, stderr } = await running;
+    signal?.addEventListener("abort", stopTree, { once: true });
+    if (signal?.aborted) stopTree();
+    const outcome = await Promise.race([
+      running.then(result => ({ result }), error => ({ error })),
+      aborted.then(() => ({ aborted: true })),
+    ]);
+    if (outcome.aborted) {
+      let timer;
+      await Promise.race([
+        running.then(() => true, () => true),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 1000); }),
+      ]).finally(() => clearTimeout(timer));
+      return cancelled;
+    }
+    if (outcome.error) throw outcome.error;
+    const { stdout, stderr } = outcome.result;
     if (signal?.aborted) return cancelled;
     console.log(`Command Finished Successfully.`);
     return `Command executed successfully:\nSTDOUT:\n${stdout}\n${stderr ? `STDERR:\n${stderr}` : ""}`;

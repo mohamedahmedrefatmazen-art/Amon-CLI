@@ -1,13 +1,11 @@
 #!/usr/bin/env node
-import dotenv from 'dotenv';
-dotenv.config();
 import { getBlueprintPrompt, SYSTEM_INSTRUCTION } from './ai/prompts.js';
 import { getCurrentProjectPath, loadSession, archiveCurrentSession } from './services/file-executer.js';
 import chalk from 'chalk';
 import ora from 'ora';
 import boxen from 'boxen';
 import { LoadNCRfile } from './services/NCR-service.js';
-import { rl } from './services/aiClient.js'
+import { rl, loadAmonEnvironment } from './services/aiClient.js'
 import { loadPRDFromArgs, extractUserStories } from './services/PRD-service.js';
 import { checkAndWarnAboutMissingKeys } from './services/check-key.js';
 import { launchInkUI } from './ink-main.js';
@@ -118,6 +116,7 @@ async function handlePRDWorkFlow(kernel) {
 }
 
 async function main() {
+    loadAmonEnvironment();
     checkKeyExpiry();
     await checkAndWarnAboutMissingKeys();
     

@@ -167,6 +167,56 @@ export const buildProjectTool = tool(
   }
 );
 let currentProjectPath = process.cwd();
+const readPaths = new Set();
+
+export function resetReadPaths() {
+  readPaths.clear();
+}
+
+export async function editFile({ path: filePath, old_string, new_string, replace_all = false } = {}, { signal } = {}) {
+  if (signal?.aborted) return cancelled();
+  if (typeof filePath !== 'string' || !filePath.trim()) return 'Error: path must be a non-empty string.';
+  if (typeof old_string !== 'string' || typeof new_string !== 'string') return 'Error: old_string and new_string must be strings.';
+  if (old_string === new_string) return 'Error: old_string and new_string must be different.';
+  const { resolved, error } = await resolveInsideProject(filePath);
+  if (error) return error;
+  if (!readPaths.has(resolved)) return `Error: file "${filePath}" must be read with read_file in this session before editing.`;
+  try {
+    const original = await fs.readFile(resolved);
+    const needle = Buffer.from(old_string, 'utf8');
+    const replacement = Buffer.from(new_string, 'utf8');
+    const first = original.indexOf(needle);
+    if (first < 0) return `Error: old_string was not found in "${filePath}".`;
+    const second = original.indexOf(needle, first + needle.length);
+    if (second >= 0 && replace_all !== true) return `Error: old_string appears more than once in "${filePath}"; set replace_all to true.`;
+    if (signal?.aborted) return cancelled();
+    const approved = await approve(`Edit ${filePath}\nOld text:\n${old_string}\nNew text:\n${new_string}`, signal);
+    if (signal?.aborted) return cancelled();
+    if (!approved) return 'Action refused by user.';
+    let output;
+    if (replace_all === true) {
+      const chunks = [];
+      let offset = 0;
+      while (true) {
+        const index = original.indexOf(needle, offset);
+        if (index < 0) break;
+        chunks.push(original.subarray(offset, index), replacement);
+        offset = index + needle.length;
+      }
+      chunks.push(original.subarray(offset));
+      output = Buffer.concat(chunks);
+    } else {
+      output = Buffer.concat([original.subarray(0, first), replacement, original.subarray(first + needle.length)]);
+    }
+    await fs.writeFile(resolved, output);
+    const actual = await fs.readFile(resolved);
+    if (!actual.equals(output)) return `Error: verification failed for ${filePath}; expected ${output.length} bytes, found ${actual.length}.`;
+    return `Successfully edited ${filePath} (${actual.length} bytes).`;
+  } catch (failure) {
+    if (signal?.aborted) return cancelled();
+    return `Error: could not edit or verify ${filePath}: ${failure.message}`;
+  }
+}
 
 export async function resolveInsideProject(input, root = currentProjectPath, base = root) {
   const resolved = path.resolve(base, input);
@@ -237,7 +287,10 @@ export async function writeFileContentToDisk(args, { signal } = {}) {
     }
     if (signal?.aborted) return cancelled();
     const expected = Buffer.byteLength(content);
-    const approved = await approve(`Write ${filePath} (${expected} bytes)`, signal);
+    const exists = await fs.access(fullFilePath).then(() => true).catch(error => error.code === 'ENOENT' ? false : Promise.reject(error));
+    const approved = await approve(exists
+      ? `Overwrite the whole file ${filePath} (${expected} bytes)`
+      : `Write ${filePath} (${expected} bytes)`, signal);
     if (signal?.aborted) return cancelled();
     if (!approved) return "Action refused by user.";
     const parent = await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
@@ -303,6 +356,10 @@ export async function readFile(args) {
   if (!filePath) {
     return 'Error: filePath argument is missing';
   }
+  const offset = typeof args === 'object' && args ? args.offset : undefined;
+  const limit = typeof args === 'object' && args ? args.limit : undefined;
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 1)) return 'Error: offset must be a positive 1-based line number.';
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) return 'Error: limit must be a positive number of lines.';
 
   const { resolved: fullFilePath, error } = await resolveInsideProject(filePath);
   if (error) return error;
@@ -311,11 +368,111 @@ export async function readFile(args) {
     if (stats.isDirectory()) {
       return `Error: file "${filePath}" is a directory. To read the contents of a folder/directory, use the 'read_folder' tool instead.`;
     }
-    return await fs.readFile(fullFilePath, 'utf-8');
+    const content = await fs.readFile(fullFilePath, 'utf-8');
+    readPaths.add(fullFilePath);
+    if (offset !== undefined || limit !== undefined) {
+      const lines = content.split(/\r\n|\n|\r/);
+      if (/(?:\r\n|\n|\r)$/.test(content)) lines.pop();
+      const start = (offset ?? 1) - 1;
+      const end = Math.min(lines.length, start + (limit ?? lines.length));
+      const selected = lines.slice(start, end).map((line, index) => `${start + index + 1}: ${line}`);
+      const note = lines.length === 0 ? 'lines 0-0 of 0' : `lines ${selected.length ? start + 1 : Math.min(start + 1, lines.length)}-${selected.length ? end : Math.min(start, lines.length)} of ${lines.length}`;
+      return `${selected.join('\n')}${selected.length ? '\n' : ''}[${note}]`;
+    }
+    return content;
   } catch (error) {
     return `Error: file "${filePath}" could not be read: ${error.message}`;
   }
 }
+
+function globToRegExp(pattern) {
+  const normalized = pattern.replaceAll('\\', '/');
+  let source = '';
+  for (let i = 0; i < normalized.length; i++) {
+    const char = normalized[i];
+    if (char === '*' && normalized[i + 1] === '*') {
+      i++;
+      if (normalized[i + 1] === '/') { i++; source += '(?:.*/)?'; }
+      else source += '.*';
+    } else if (char === '*') source += '[^/]*';
+    else if (char === '?') source += '[^/]';
+    else source += char.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`);
+}
+
+async function collectFiles(root, current = root) {
+  const entries = await fs.readdir(current, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const target = path.join(current, entry.name);
+    if ((await fs.lstat(target)).isSymbolicLink()) continue;
+    if (entry.isDirectory()) files.push(...await collectFiles(root, target));
+    else if (entry.isFile()) files.push(target);
+  }
+  return files;
+}
+
+export async function searchFiles({ pattern, path: searchPath = '.', glob, ignore_case = false } = {}) {
+  if (typeof pattern !== 'string' || !pattern) return 'Error: pattern must be a non-empty string.';
+  let expression;
+  try { expression = new RegExp(pattern, ignore_case ? 'i' : ''); }
+  catch (error) { return `Error: invalid search pattern: ${error.message}`; }
+  const { resolved: base, error } = await resolveInsideProject(searchPath);
+  if (error) return error;
+  try {
+    const stats = await fs.stat(base);
+    const candidates = stats.isDirectory() ? await collectFiles(currentProjectPath, base) : [base];
+    const matcher = glob ? globToRegExp(glob) : null;
+    const found = [];
+    for (const file of candidates) {
+      const relative = path.relative(currentProjectPath, file).replaceAll('\\', '/');
+      const scoped = path.relative(base, file).replaceAll('\\', '/');
+      if (matcher && !matcher.test(scoped)) continue;
+      let bytes;
+      try { bytes = await fs.readFile(file); } catch { continue; }
+      if (bytes.includes(0)) continue;
+      const lines = bytes.toString('utf8').split(/\r\n|\n|\r/);
+      for (let index = 0; index < lines.length; index++) {
+        if (expression.test(lines[index])) {
+          found.push(`${relative}:${index + 1}: ${lines[index]}`);
+          if (found.length > 200) break;
+        }
+      }
+      if (found.length > 200) break;
+    }
+    const capped = found.length > 200;
+    const results = found.slice(0, 200);
+    if (!results.length) return 'No matches found.';
+    return `${results.join('\n')}${capped ? '\n[Results capped at 200 matches.]' : ''}`;
+  } catch (failure) {
+    return `Error: could not search ${searchPath}: ${failure.message}`;
+  }
+}
+
+export async function globFiles({ pattern, path: globPath = '.' } = {}) {
+  if (typeof pattern !== 'string' || !pattern) return 'Error: pattern must be a non-empty string.';
+  const { resolved: base, error } = await resolveInsideProject(globPath);
+  if (error) return error;
+  try {
+    const stats = await fs.stat(base);
+    if (!stats.isDirectory()) return `Error: path "${globPath}" is not a directory.`;
+    const matcher = globToRegExp(pattern);
+    const candidates = await collectFiles(currentProjectPath, base);
+    const matches = candidates
+      .filter(file => matcher.test(path.relative(base, file).replaceAll('\\', '/')))
+      .map(file => path.relative(currentProjectPath, file).replaceAll('\\', '/'))
+      .sort();
+    const capped = matches.length > 200;
+    const results = matches.slice(0, 200);
+    if (!results.length) return 'No files matched.';
+    return `${results.join('\n')}${capped ? '\n[Results capped at 200 files.]' : ''}`;
+  } catch (failure) {
+    return `Error: could not glob ${globPath}: ${failure.message}`;
+  }
+}
+
 export async function readFolder(args){
   let folderPath;
   if (typeof args === 'string') {

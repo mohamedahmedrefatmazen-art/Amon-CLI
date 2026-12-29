@@ -2,6 +2,7 @@ import Conf from 'conf';
 
 const schema = {
     legacyKernelCalls: { type: 'boolean', default: false },
+    disabledProviders: { type: 'array', items: { type: 'string' }, default: [] },
     primaryProvider: {
         type: 'string',
         enum: ['groq', 'openrouter', 'anthropic', 'gemini', 'deepseek', 'kimi', 'ollama'],

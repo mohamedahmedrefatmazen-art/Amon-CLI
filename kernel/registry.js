@@ -1,6 +1,8 @@
 import * as schemas from '../ai/schemas.js';
-import { createDirectory, createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, readFile, readFolder, modifyProjectStructure } from '../services/file-executer.js';
+import { createDirectory, createProjectSkeleton, listFiles, listProjectStructure, writeFileContentToDisk, editFile, readFile, readFolder, searchFiles, globFiles, modifyProjectStructure } from '../services/file-executer.js';
 import { executeCommand } from '../services/commandExecutor.js';
+import { gitStatus, gitDiff, gitCommit } from '../services/git-tools.js';
+import { runTests } from '../services/test-runner.js';
 import { readFigmaDesign } from '../services/figmaClient.js';
 import { applyDgaStandard } from '../services/dgaApply.js';
 import { generateDgaComponent } from './dgaGenerator.js';
@@ -44,9 +46,14 @@ initMcp();
 const toolSets = {
     core: {
         read_file: (args, ctx) => readFile(args, ctx),
+        search: (args, ctx) => searchFiles(args, ctx),
+        glob: (args, ctx) => globFiles(args, ctx),
         list_files: (args, ctx) => listFiles(args, ctx),
         list_project_structure: (args, ctx) => listProjectStructure(args, ctx),
         execute_terminal_command: (args, ctx) => executeCommand(args, ctx),
+        git_status: gitStatus,
+        git_diff: gitDiff,
+        run_tests: runTests,
         read_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
         list_folder: (args, ctx) => readFolder({ folderPath: args.folderPath }, ctx),
     },
@@ -54,7 +61,8 @@ const toolSets = {
         create_directory: createDirectory,
         generate_project_structure: (args, ctx) => createProjectSkeleton(args, undefined, ctx),
         write_file_content: (args, ctx) => writeFileContentToDisk(args, ctx),
-        modify_file: (args, ctx) => writeFileContentToDisk(args, ctx),
+        edit_file: (args, ctx) => editFile(args, ctx),
+        git_commit: gitCommit,
         modify_project_structure: (args, ctx) => modifyProjectStructure(args, ctx),
     },
     figma: {

@@ -25,7 +25,7 @@ export const generateFileTreeStructure = [
                 'Creates the empty skeleton of a NEW project: its directories and file paths only, with NO code content. ' +
                 'Use ONLY for scaffolding a whole new project. For folders use create_directory. After this succeeds, you will call write_file_content ' +
                 'once for EACH file listed here, to actually write that file\'s real code. ' +
-                'Do not use this for existing projects. For existing projects, just use modify_file or write_file_content directly.',
+                'Do not use this for existing projects. For existing projects, use edit_file for targeted changes.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -78,29 +78,28 @@ export const writeFileContent = {
     },
 };
 
-export const modifyFileTool = {
+export const editFileTool = {
     type: 'function',
     function: {
-        name: 'modify_file',
+        name: 'edit_file',
         description:
-            'Modifies or updates the content of ONE existing file in the project. ' +
-            'Use this for any request to update, refactor, or extend existing code. ' +
-            'ALWAYS call read_file FIRST to see the actual current content before making changes. ' +
-            'This tool will completely overwrite the file with the new content you provide. ' +
-            'Ensure the code you write is complete and functional.',
+            'Replaces an exact text fragment in ONE existing file. Call read_file first in this session. ' +
+            'Use replace_all only when every matching occurrence should change.',
         parameters: {
             type: 'object',
             properties: {
-                filePath: {
+                path: {
                     type: 'string',
-                    description: 'The exact file path to modify, e.g. "src/app.js".',
+                    description: 'The file path relative to the project root.',
                 },
-                code: {
+                old_string: {
                     type: 'string',
-                    description: 'The complete, updated source code for this file. No markdown code fences, no placeholders.',
+                    description: 'Exact existing text to replace.',
                 },
+                new_string: { type: 'string', description: 'Replacement text.' },
+                replace_all: { type: 'boolean', description: 'Replace every occurrence; defaults to false.' },
             },
-            required: ['filePath', 'code'],
+            required: ['path', 'old_string', 'new_string'],
         },
     },
 };
@@ -178,11 +177,113 @@ export const readFileTool = {
                     type: 'string',
                     description: 'The exact file path to read from, e.g. "src/app.js".',
                 },
+                offset: { type: 'integer', description: 'Optional 1-based starting line.' },
+                limit: { type: 'integer', description: 'Optional maximum number of lines to return.' },
             },
             required: ['filePath'],
         },
     },
 };
+export const searchTool = {
+    type: 'function',
+    function: {
+        name: 'search',
+        description: 'Search project text files with a regular expression; results include file paths and line numbers.',
+        parameters: {
+            type: 'object',
+            properties: {
+                pattern: { type: 'string', description: 'Regular expression to find in file lines.' },
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+                glob: { type: 'string', description: 'Optional file glob, such as **/*.js.' },
+                ignore_case: { type: 'boolean', description: 'Match without regard to case.' },
+            },
+            required: ['pattern'],
+        },
+    },
+};
+export const globTool = {
+    type: 'function',
+    function: {
+        name: 'glob',
+        description: 'Find project files by a path pattern, returning sorted project-relative paths.',
+        parameters: {
+            type: 'object',
+            properties: {
+                pattern: { type: 'string', description: 'File pattern, such as **/*.component.ts.' },
+                path: { type: 'string', description: 'Optional directory path relative to the project root.' },
+            },
+            required: ['pattern'],
+        },
+    },
+};
+
+export const gitStatusTool = {
+    type: 'function',
+    function: {
+        name: 'git_status',
+        description: 'Shows the Git status of the project. This is read-only and does not require approval.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+            },
+            required: [],
+        },
+    },
+};
+
+export const gitDiffTool = {
+    type: 'function',
+    function: {
+        name: 'git_diff',
+        description: 'Shows a Git diff for the project or selected paths. This is read-only and does not require approval.',
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: 'Optional file or directory path relative to the project root.' },
+                staged: { type: 'boolean', description: 'Show the staged diff instead of the unstaged diff.' },
+                file: { type: 'string', description: 'Optional file path to include in the diff.' },
+            },
+            required: [],
+        },
+    },
+};
+
+export const gitCommitTool = {
+    type: 'function',
+    function: {
+        name: 'git_commit',
+        description: 'Requires user approval to create a local Git commit. It never pushes to a remote.',
+        parameters: {
+            type: 'object',
+            properties: {
+                message: { type: 'string', description: 'Commit message.' },
+                files: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Optional file paths to stage before committing. If omitted, commits only already staged changes.',
+                },
+            },
+            required: ['message'],
+        },
+    },
+};
+
+export const runTestsTool = {
+    type: 'function',
+    function: {
+        name: 'run_tests',
+        description: 'Runs a test script declared in the project package.json through the approved command runner.',
+        parameters: {
+            type: 'object',
+            properties: {
+                script: { type: 'string', description: 'Optional npm script name; defaults to test.' },
+            },
+            required: [],
+        },
+    },
+};
+
 export const readFolderTool = {
     type: 'function',
     function: {

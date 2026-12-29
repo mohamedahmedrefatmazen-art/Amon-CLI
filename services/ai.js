@@ -1,8 +1,7 @@
 import chalk from "chalk";
 import { AmonKernel } from "../kernel/engine.js";
-import dotenv from 'dotenv';
-import { createChatCompletionWithFallback } from "./aiClient.js";
-dotenv.config()
+import { createChatCompletionWithFallback, loadAmonEnvironment } from "./aiClient.js";
+loadAmonEnvironment();
 
 let abortController = new AbortController();
 
