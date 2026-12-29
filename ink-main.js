@@ -16,6 +16,7 @@ import { clearHistory } from "./services/clearHistory.js";
 import * as ai from "./services/ai.js";
 import { setForcedModel, getLastModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
+import { renderMarkdown } from "./services/renderMarkdown.js";
 
 export { WELCOME_LINES };
 
@@ -292,7 +293,7 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
     e(
       Static,
       { items: finalizedHistory },
-      (msg, i) => e(Text, { key: i, color: msg.role === "user" ? "cyan" : colorFor[msg.role] || "white", bold: msg.role === "user" || msg.role === "You" || msg.role === "Amon" || msg.role === "agent" }, `${msg.role === "user" ? "You" : msg.role === "agent" ? "Amon" : msg.role}: ${msg.text}`)
+      (msg, i) => e(Text, { key: i, color: msg.role === "user" ? "cyan" : colorFor[msg.role] || "white", bold: msg.role === "user" || msg.role === "You" || msg.role === "Amon" || msg.role === "agent" }, `${msg.role === "user" ? "You" : msg.role === "agent" ? "Amon" : msg.role}: ${msg.role === "agent" ? renderMarkdown(msg.text) : msg.text}`)
     ),
     isModelSelectorOpen ? e(
       Box,

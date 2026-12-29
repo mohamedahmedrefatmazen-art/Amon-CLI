@@ -18,6 +18,7 @@ for (const [module, names] of Object.entries({
   'services/clearHistory': ['clearHistory'],
   'services/ai': ['getAbortSignal'],
   'services/aiClient': ['setForcedModel', 'getLastModel'],
+  'services/renderMarkdown': ['renderMarkdown'],
   'kernel/engine': ['AmonKernel'],
 })) {
   mock.module(`../${module}.js`, { exports: Object.fromEntries(names.map(name => [name, null])) });

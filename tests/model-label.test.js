@@ -30,6 +30,7 @@ for (const [module, names] of Object.entries({
   'services/ai': ['getAbortSignal', 'abortAgent'],
   'services/file-executer': ['getCurrentProjectPath', 'saveSession', 'resolveInsideProject'],
   'kernel/engine': ['AmonKernel'],
+  'services/renderMarkdown': ['renderMarkdown'],
 })) {
   mock.module(`../${module}.js`, { exports: Object.fromEntries(names.map(name => [name, null])) });
 }
