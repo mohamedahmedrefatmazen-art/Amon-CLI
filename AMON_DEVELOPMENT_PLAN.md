@@ -116,7 +116,7 @@ Tool progress:
 - [x] ✅ `read_file` ranges (R1, efb58e8): optional `offset`/`limit`, numbered lines plus a "lines X-Y of N" note; no arguments keeps the old behavior.
 - [x] ✅ `search` (R1, e0563c2 + b59b711): regex or word, `file:line: text`, optional path/glob/ignore_case, skips `node_modules`, `.git` and binary files, capped at 200 with a note.
 - [x] ✅ `glob` (R1, ca92265 + b59b711): sorted relative paths, `**` patterns, skips `node_modules` and `.git`, capped at 200 with a note. Registry now has 20 tools; 164/164 tests pass.
-- [ ] `git_status`, `git_diff`, `git_commit`, `run_tests` (G1, in progress).
+- [x] ✅ `git_status`, `git_diff`, `git_commit`, `run_tests` (G1 a5cf036 + 1de7574, registered in G2 0621743): git runs without a shell; status/diff are read-only, diff capped at 2000 lines; `git_commit` asks for approval, stages only the listed files, returns the verified HEAD hash and never pushes, amends or skips hooks; `run_tests` reads the script from `package.json` and runs through `commandExecutor` (same approval and abort). Read-only tools in core mode, `git_commit` in project mode; 9 + 12 tests pass.
 
 Also in this phase:
 
