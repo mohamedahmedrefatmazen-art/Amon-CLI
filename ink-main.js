@@ -8,12 +8,12 @@ import { PROJECT_ROOT } from "./config.js";
 import { buildMessageWithFileContext } from "./services/extractFiles.js";
 import { getCurrentProjectPath, saveSession } from "./services/file-executer.js";
 import { handleClearCommand } from "./services/clearToken.js";
-import { getAvailableModels } from "./services/modelSelector.js";
-import { setConfig, getConfig } from "./services/config-service.js";
+import { getAvailableModels, resolveSavedModel, modelLabel } from "./services/modelSelector.js";
+import { setConfig, getConfig, deleteConfig } from "./services/config-service.js";
 import { getStats } from "./services/usageTracker.js";
 import { clearHistory } from "./services/clearHistory.js";
 import * as ai from "./services/ai.js";
-import { setForcedModel } from "./services/aiClient.js";
+import { setForcedModel, getLastModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 
 const e = React.createElement;
@@ -31,7 +31,16 @@ export async function runTurn(kernel, text, signal) {
   return kernel.run(content, { signal });
 }
 
-function App({ initialMessages }) {
+// Reuse the model chosen with /model in an earlier session if it still exists;
+// otherwise forget it so the status line never shows a model Amon is not using.
+export function restoreSavedModel() {
+  const { model, notice } = resolveSavedModel(getConfig().selectedModel, getAvailableModels());
+  if (model) setForcedModel(model.provider, model.name);
+  else if (notice) deleteConfig('selectedModel');
+  return { selected: model?.id ?? null, notice };
+}
+
+function App({ initialMessages, startupModel = { selected: null, notice: null } }) {
   const { exit } = useApp();
   const [messages] = useState(initialMessages);
   // Instantiate the kernel
@@ -45,6 +54,7 @@ function App({ initialMessages }) {
     { role: "Amon", text: `I'm Amon, your coding agent. Type @ to reference a file, or just tell me what you'd like to build, also note during working on this project you can save your work and load it again.` },
     { role: "Amon", text: `please note your API's will be deleted Automatically every 30 days for your securities.` },
     { role: "Amon", text: `Press Esc to stop me, or type 'exit' to quit.` },
+    ...(startupModel.notice ? [{ role: "Amon", text: startupModel.notice }] : []),
   ]);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState([]);
@@ -52,7 +62,8 @@ function App({ initialMessages }) {
   const [isThinking, setIsThinking] = useState(false);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(getAvailableModels());
-  const [selectedModel, setSelectedModel] = useState(getConfig().selectedModel || 'default');
+  const [selectedModel, setSelectedModel] = useState(startupModel.selected);
+  const [lastModel, setLastModel] = useState(null);
   const requestId = useRef(0);
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -122,6 +133,7 @@ function App({ initialMessages }) {
         const selModelName = modelParts.join(':');
         setConfig({ selectedModel: selected });
         setSelectedModel(selected);
+        setLastModel(null);
         setForcedModel(selProvider, selModelName);
         setIsModelSelectorOpen(false);
         setSelectedIndex(0);
@@ -257,6 +269,7 @@ function App({ initialMessages }) {
     } finally {
       running.current = false;
       setIsThinking(false);
+      setLastModel(getLastModel());
     }
   }
   const colorFor = { user: "yellow", agent: "white", system: "gray", tool: "white", error: "red" };
@@ -302,7 +315,7 @@ function App({ initialMessages }) {
       e(Box, null, e(Text, { color: "white", bold: true }, "> "), e(TextInput, { value: input, onChange: handleChange, onSubmit: handleSubmit })),
     ) : null,
     e(
-      Text, {color: 'yellow'}, `Model: ${selectedModel}`
+      Text, {color: 'yellow'}, `Model: ${modelLabel(lastModel, selectedModel)}`
     ),
     pendingAction ? e(
       Box, { flexDirection: "column", borderStyle: "round", borderColor: "yellow", padding: 1 },
@@ -316,6 +329,6 @@ function App({ initialMessages }) {
 }
 
 export function launchInkUI(initialMessages) {
-  const app = render(e(App, { initialMessages }));
+  const app = render(e(App, { initialMessages, startupModel: restoreSavedModel() }));
   app.waitUntilExit().then(() => process.exit(0));
 }

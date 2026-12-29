@@ -53,3 +53,4 @@ const config = new Conf({ projectName: 'cluade-agent', schema });
 export const getConfig = () => config.store;
 export const setConfig = (newConfig) => config.set(newConfig);
 export const clearConfig = () => config.clear();
+export const deleteConfig = (key) => config.delete(key);

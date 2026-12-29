@@ -241,8 +241,16 @@ export function setModelChangeListener(fn) {
     onModelChange = fn;
 }
 
+// provider:model of the most recent successful answer, for the status line.
+let lastModel = null;
+
+export function getLastModel() {
+    return lastModel;
+}
+
 function answered(task, res, provider, model) {
     const current = provider + ':' + model;
+    lastModel = current;
     const result = { ...res, _amonModel: current };
     if (!task || task !== activeTask) return result;
 

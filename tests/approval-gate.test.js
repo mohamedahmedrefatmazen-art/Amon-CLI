@@ -71,13 +71,13 @@ test('Ink blocks chat submission during a turn or pending approval', async () =>
     'ai/prompts': ['getBlueprintPrompt'],
     'services/file-executer': ['getCurrentProjectPath', 'saveSession'],
     'services/clearToken': ['handleClearCommand'],
-    'services/modelSelector': ['getAvailableModels'],
-    'services/config-service': ['setConfig', 'getConfig'],
+    'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel'],
+    'services/config-service': ['setConfig', 'getConfig', 'deleteConfig'],
     'services/usageTracker': ['getStats'],
     'services/clearHistory': ['clearHistory'],
     'services/Skip-service': ['requestSkip'],
     'services/ai': ['abortAgent'],
-    'services/aiClient': ['setForcedModel'],
+    'services/aiClient': ['setForcedModel', 'getLastModel'],
     'kernel/engine': ['AmonKernel'],
   })) {
     mock.module(`../${module}.js`, { exports: Object.fromEntries(names.map(name => [name, null])) });

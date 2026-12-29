@@ -16,3 +16,24 @@ export function getAvailableModels() {
 
     return available;
 }
+
+// Decide what to do with the model saved by /model in an earlier session.
+// Values without "provider:" (such as the schema default) mean no choice was made.
+export function resolveSavedModel(saved, available) {
+    if (typeof saved !== 'string' || !saved.includes(':')) return { model: null, notice: null };
+    const [provider, ...rest] = saved.split(':');
+    const name = rest.join(':');
+    if (available[provider]?.includes(name)) return { model: { provider, name, id: saved }, notice: null };
+    return {
+        model: null,
+        notice: `Saved model ${saved} is no longer available; using automatic selection.`,
+    };
+}
+
+// Text for the status line: the model that really answered last, otherwise the
+// user's selection, otherwise automatic selection.
+export function modelLabel(lastModel, selected) {
+    if (lastModel) return lastModel;
+    if (selected) return `${selected} (selected)`;
+    return 'auto';
+}

@@ -12,12 +12,12 @@ for (const [module, names] of Object.entries({
   config: ['PROJECT_ROOT'],
   'services/approvalGate': ['setApprovalHandler'],
   'services/clearToken': ['handleClearCommand'],
-  'services/modelSelector': ['getAvailableModels'],
-  'services/config-service': ['setConfig', 'getConfig'],
+  'services/modelSelector': ['getAvailableModels', 'resolveSavedModel', 'modelLabel'],
+  'services/config-service': ['setConfig', 'getConfig', 'deleteConfig'],
   'services/usageTracker': ['getStats'],
   'services/clearHistory': ['clearHistory'],
   'services/ai': ['getAbortSignal'],
-  'services/aiClient': ['setForcedModel'],
+  'services/aiClient': ['setForcedModel', 'getLastModel'],
   'kernel/engine': ['AmonKernel'],
 })) {
   mock.module(`../${module}.js`, { exports: Object.fromEntries(names.map(name => [name, null])) });
