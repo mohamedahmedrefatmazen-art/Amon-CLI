@@ -1,5 +1,7 @@
 import chalk from 'chalk';
 import readline from 'node:readline';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Groq from 'groq-sdk';
 import dotenv from 'dotenv';
 import OpenAI from 'openai';
@@ -9,7 +11,18 @@ import { callAnthropic } from './anthropicAdapter.js';
 import { callGemini } from './geminiAdapter.js';
 import { recordUsage } from './usageTracker.js';
 
-dotenv.config();
+export function loadAmonEnvironment(moduleUrl = import.meta.url) {
+    const installDir = path.dirname(fileURLToPath(moduleUrl));
+    return dotenv.config({ path: path.resolve(installDir, '..', '.env') });
+}
+
+export function getDisabledProviders(config = getConfig()) {
+    const envValue = process.env.AMON_DISABLED_PROVIDERS;
+    const configured = Array.isArray(config.disabledProviders) ? config.disabledProviders : [];
+    const disabled = envValue === undefined ? configured : envValue.split(',');
+    return new Set(disabled.map(value => String(value).trim().toLowerCase()).filter(Boolean)
+        .map(provider => provider === 'claude' ? 'anthropic' : provider));
+}
 
 export const rl = readline.createInterface({
     input: process.stdin,
@@ -286,7 +299,8 @@ export async function createChatCompletionWithFallback({
     const task = activeTask;
     const request = { messages: pruneContext(messages), tools };
     const clients = getClients();
-    const configured = tiers.filter(([provider]) => clients[provider] || clients[provider + 'Key']);
+    const disabledProviders = getDisabledProviders();
+    const configured = tiers.filter(([provider]) => !disabledProviders.has(provider) && (clients[provider] || clients[provider + 'Key']));
     if (!configured.length) {
         console.log(chalk.yellow('No API keys configured.'));
         return {
