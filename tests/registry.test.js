@@ -5,13 +5,15 @@ import { makeTempDir, removeTempDir } from './helpers/tmp.js';
 const cwd = process.cwd();
 const dir = makeTempDir();
 process.chdir(dir);
+delete process.env.OPENROUTER_API_KEY;
 after(() => {
   process.chdir(cwd);
   removeTempDir(dir);
 });
 
 delete process.env.GITHUB_MCP_TOKEN;
-mock.module('../services/config-service.js', { exports: { getConfig: () => ({}) } });
+let testConfig = {};
+mock.module('../services/config-service.js', { exports: { getConfig: () => testConfig } });
 mock.module('../services/mcpClient.js', {
   exports: { connectToMcpServer: () => assert.fail('Unexpected MCP connection') },
 });
@@ -19,7 +21,11 @@ mock.module('../services/approvalGate.js', {
   exports: { requestApproval: () => assert.fail('Unexpected approval prompt') },
 });
 mock.module('../services/aiClient.js', {
-  exports: { createChatCompletionWithFallback: () => assert.fail('Unexpected model call'), openrouter_model_list: ['test-model'] },
+  exports: {
+    createChatCompletionWithFallback: () => assert.fail('Unexpected model call'),
+    openrouter_model_list: ['test-model'],
+    getDisabledProviders: config => new Set(config.disabledProviders || []),
+  },
 });
 const invokedTools = [];
 mock.module('../services/git-tools.js', { exports: {
@@ -37,7 +43,6 @@ const expected = {
   core: [
     'execute_terminal_command', 'git_diff', 'git_status', 'glob', 'list_files',
     'list_folder', 'list_project_structure', 'read_file', 'read_folder', 'run_tests', 'search',
-    'web_search',
   ],
   project: [
     'create_directory', 'edit_file', 'generate_project_structure', 'git_commit', 'modify_project_structure', 'write_file_content',
@@ -67,10 +72,24 @@ test('core and project expose exactly their combined tools', () => {
   assert.deepEqual(Object.keys(tools).sort(), [...expected.core, ...expected.project].sort());
 });
 
-test('getTools defaults to all 25 tools across the six modes', () => {
+test('getTools defaults to the 24 available tools across the six modes', () => {
   const names = Object.keys(getTools()).sort();
-  assert.equal(names.length, 25);
+  assert.equal(names.length, 24);
   assert.deepEqual(names, Object.values(expected).flat().sort());
+});
+
+test('web_search is omitted when OpenRouter has no key or is disabled', () => {
+  testConfig = {};
+  assert.equal('web_search' in getTools(['core']), false);
+  assert.equal(getToolDefinitions(['core']).some(def => def.function.name === 'web_search'), false);
+
+  testConfig = { openRouterApiKey: 'test-only-placeholder', disabledProviders: ['openrouter'] };
+  assert.equal('web_search' in getTools(['core']), false);
+  assert.equal(getToolDefinitions(['core']).some(def => def.function.name === 'web_search'), false);
+
+  testConfig = { openRouterApiKey: 'test-only-placeholder' };
+  assert.equal('web_search' in getTools(['core']), true);
+  testConfig = {};
 });
 
 test('getToolDefinitions matches the tools available in each mode and by default', () => {
@@ -81,6 +100,7 @@ test('getToolDefinitions matches the tools available in each mode and by default
 });
 
 test('every tool returned by getTools has a real JSON schema with required', () => {
+  testConfig = { openRouterApiKey: 'test-only-placeholder' };
   const schemas = {};
   for (const definition of getToolDefinitions()) {
     const { name, description, parameters } = definition.function;
@@ -112,6 +132,7 @@ test('every tool returned by getTools has a real JSON schema with required', () 
   assert.deepEqual(schemas.git_commit.required, ['message']);
   assert.match(getToolDefinitions().find(def => def.function.name === 'git_commit').function.description, /approval/i);
   assert.match(getToolDefinitions().find(def => def.function.name === 'git_commit').function.description, /never pushes/i);
+  testConfig = {};
 });
 
 test('registered git_status and run_tests reach their implementations', async () => {

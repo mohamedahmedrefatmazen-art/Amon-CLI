@@ -13,6 +13,7 @@ import { extractStoriesFromFile } from '../services/PRD-service.js';
 import { LoadNCRfile } from '../services/NCR-service.js';
 import { proposePlan } from '../helper/planTools.js';
 import { getConfig } from '../services/config-service.js';
+import { getDisabledProviders } from '../services/aiClient.js';
 import { connectToMcpServer } from '../services/mcpClient.js';
 import { webSearch } from '../services/webSearch.js';
 
@@ -97,8 +98,14 @@ const toolSets = {
 
 export function getTools(modes = ['core', 'project', 'figma', 'dga', 'planning', 'misc']) {
     const tools = {};
+    const config = getConfig();
+    const openRouterAvailable = Boolean(config.openRouterApiKey || process.env.OPENROUTER_API_KEY) &&
+        !getDisabledProviders(config).has('openrouter');
     modes.forEach(mode => {
-        if (toolSets[mode]) Object.assign(tools, toolSets[mode]);
+        if (toolSets[mode]) {
+            const entries = Object.entries(toolSets[mode]).filter(([name]) => name !== 'web_search' || openRouterAvailable);
+            Object.assign(tools, Object.fromEntries(entries));
+        }
     });
 
     // Add MCP tools to the result if requested and initialized
