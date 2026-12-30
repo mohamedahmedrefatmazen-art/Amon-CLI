@@ -1,0 +1,94 @@
+{
+  "name": "DGA UI Fixture",
+  "document": {
+    "id": "0:0",
+    "name": "Document",
+    "type": "DOCUMENT",
+    "children": [
+      {
+        "id": "1:0",
+        "name": "Components",
+        "type": "CANVAS",
+        "children": [
+          {
+            "id": "2:0",
+            "name": "Buttons",
+            "type": "FRAME",
+            "children": [
+              {
+                "id": "3:0",
+                "name": "Button",
+                "type": "COMPONENT_SET",
+                "componentPropertyDefinitions": {
+                  "Label#123": { "type": "TEXT", "defaultValue": "Continue" },
+                  "Disabled": { "type": "BOOLEAN", "defaultValue": false },
+                  "Icon": { "type": "INSTANCE_SWAP", "defaultValue": "4:0", "preferredValues": [{ "type": "COMPONENT", "key": "icon-key", "name": "Icon", "nodeId": "4:0" }] },
+                  "State": { "type": "VARIANT", "defaultValue": "Default", "variantOptions": ["Default", "Hover"] }
+                },
+                "children": [
+                  {
+                    "id": "3:1",
+                    "name": "State=Default, Size=Large",
+                    "type": "COMPONENT",
+                    "absoluteBoundingBox": { "x": 0, "y": 0, "width": 132, "height": 48 },
+                    "layoutMode": "HORIZONTAL",
+                    "paddingLeft": 16,
+                    "paddingRight": 16,
+                    "paddingTop": 12,
+                    "paddingBottom": 12,
+                    "itemSpacing": 8,
+                    "primaryAxisAlignItems": "CENTER",
+                    "counterAxisAlignItems": "CENTER",
+                    "cornerRadius": 6,
+                    "fills": [{ "type": "SOLID", "color": { "r": 0.1, "g": 0.2, "b": 0.8, "a": 1 } }],
+                    "strokes": [{ "type": "SOLID", "color": { "r": 1, "g": 1, "b": 1, "a": 1 } }],
+                    "effects": [{ "type": "DROP_SHADOW", "radius": 4, "offset": { "x": 0, "y": 2 }, "color": { "r": 0, "g": 0, "b": 0, "a": 0.2 } }],
+                    "styles": { "FILL": "S:fill", "EFFECT": "S:effect" },
+                    "children": [{
+                      "id": "3:2",
+                      "name": "Label",
+                      "type": "TEXT",
+                      "characters": "Continue",
+                      "style": { "fontFamily": "Inter", "fontSize": 16, "fontWeight": "SemiBold", "lineHeightPx": 24, "letterSpacing": 0.2 },
+                      "fills": [{ "type": "SOLID", "color": { "r": 1, "g": 1, "b": 1 } }],
+                      "styles": { "TEXT": "S:text", "FILL": "S:white" }
+                    }]
+                  },
+                  {
+                    "id": "3:3",
+                    "name": "State=Hover, Size=Large",
+                    "type": "COMPONENT",
+                    "absoluteBoundingBox": { "width": 132, "height": 48 },
+                    "fills": [{ "type": "SOLID", "color": { "r": 0.05, "g": 0.1, "b": 0.5 } }],
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "id": "5:0",
+                "name": "Logo",
+                "type": "COMPONENT",
+                "absoluteBoundingBox": { "width": 24, "height": 24 },
+                "fills": [{ "type": "SOLID", "color": { "r": 1, "g": 0, "b": 0 } }],
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "components": {
+    "3:1": { "key": "comp-key-1", "name": "Button, State=Default, Size=Large", "description": "Primary action" },
+    "3:3": { "key": "comp-key-2", "name": "Button, State=Hover, Size=Large" },
+    "5:0": { "key": "comp-key-3", "name": "Logo" }
+  },
+  "componentSets": { "3:0": { "key": "set-key", "name": "Button" } },
+  "styles": {
+    "S:fill": { "name": "Brand/Primary", "styleType": "FILL", "description": "Primary fill" },
+    "S:text": { "name": "Typography/Button", "styleType": "TEXT" },
+    "S:effect": { "name": "Shadow/Small", "styleType": "EFFECT" },
+    "S:grid": { "name": "Layout/Grid", "styleType": "GRID" },
+    "S:white": { "name": "Color/White", "styleType": "FILL" }
+  }
+}
