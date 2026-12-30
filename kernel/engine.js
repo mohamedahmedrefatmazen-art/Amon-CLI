@@ -1,9 +1,8 @@
-import { getTools, getToolDefinitions } from './registry.js';
+import { getTools, getToolDefinitions, drainRegistryWarnings } from './registry.js';
 import { AllModelsFailedError, beginTask, createChatCompletionWithFallback, endTask } from '../services/aiClient.js';
 import { SYSTEM_INSTRUCTION, composeSystemPrompt } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
 import { MemoryManager } from './memory.js';
-import chalk from 'chalk';
 import { getConfig } from '../services/config-service.js';
 import { resetTaskApproval } from '../services/approvalGate.js';
 
@@ -76,9 +75,7 @@ export class AmonKernel {
             if (saved?.length && this.messages === this.#initialMessages && this.messages.length === 1) {
                 this.messages = saved;
             }
-        } catch (e) {
-            console.warn(chalk.yellow('[Kernel] Failed to load session, starting fresh.'));
-        }
+        } catch {}
     }
 
     setModes(modes) {
@@ -91,7 +88,7 @@ export class AmonKernel {
         return `${composeSystemPrompt(this.activeModes)}\n\n${context}`;
     }
 
-    async detectIntent(userPrompt, signal) {
+    async detectIntent(userPrompt, signal, warnings = []) {
         const classificationPrompt = `Analyze the prompt: "${userPrompt}"
         Return ONLY a comma-separated list of these tags: core, project, figma, dga, planning, misc.
         Example: core, project`;
@@ -102,6 +99,7 @@ export class AmonKernel {
                 signal,
                 messages: [{ role: 'user', content: classificationPrompt }],
                 tools: [],
+                onWarning: warning => warnings.push('Warning: ' + warning),
             });
 
             let tags = [];
@@ -117,7 +115,7 @@ export class AmonKernel {
             return validatedModes;
         } catch (e) {
             if (isAbort(e, signal)) throw e;
-            console.error(chalk.yellow('[Kernel] Intent detection failed, falling back to all modes.'));
+            warnings.push('Warning: Intent detection failed, falling back to all modes.');
             return ['core', 'project', 'figma', 'dga', 'planning', 'misc'];
         }
     }
@@ -160,16 +158,16 @@ export class AmonKernel {
             throw new RangeError('maxSteps must be a positive safe integer');
         }
         const { legacyKernelCalls } = getConfig();
+        const warnings = [];
         if (legacyKernelCalls) {
-            this.activeModes = await this.detectIntent(userPrompt, signal);
-            console.log(chalk.dim(`[Kernel] Mode detected: ${this.activeModes.join(', ')}`));
+            this.activeModes = await this.detectIntent(userPrompt, signal, warnings);
         } else {
             this.activeModes = this.configuredModes;
         }
-        const warnings = [];
         const actions = [];
         const searchSources = [];
         const finish = async content => {
+            warnings.push(...drainRegistryWarnings().map(warning => 'Warning: ' + warning));
             if (actions.length) {
                 await this.updateSummary(`Based on the actions this turn: ${JSON.stringify(actions)}`, signal, warnings);
             }
@@ -198,7 +196,6 @@ export class AmonKernel {
             const ragContext = await withCancellation(signal, () => retrieveContext(userPrompt, 10, { signal }));
             const ragContent = ragContext.map(item => `Source: ${item.source}\nContent: ${item.chunk}`).join('\n\n---\n\n');
             systemPrompt += `\n\n[LONG-TERM KNOWLEDGE RETRIEVED:\n${ragContent}\n]`;
-            console.log(chalk.dim('[Kernel] RAG context retrieved.'));
         }
         this.messages[0].content = systemPrompt;
 
@@ -215,6 +212,7 @@ export class AmonKernel {
                 messages: this.messages,
                 tools: tools,
                 onText,
+                onWarning: warning => warnings.push('Warning: ' + warning),
             });
 
             if (!response?.choices?.[0]?.message?.tool_calls?.length) signal?.throwIfAborted();
@@ -244,7 +242,6 @@ export class AmonKernel {
                     const toolName = toolCall.function.name;
                     let toolArgs;
                     const emit = event => { try { onTool?.(event); } catch {} };
-                    emit({ id: toolCall.id, name: toolName, args: toolCall.function.arguments, status: 'running' });
                     try {
                         toolArgs = JSON.parse(toolCall.function.arguments?.trim() || '{}');
                     } catch (error) {
@@ -254,9 +251,10 @@ export class AmonKernel {
                             content: `Error: tool arguments are not valid JSON: ${error.message}`
                         });
                         pending.delete(toolCall.id);
-                        emit({ id: toolCall.id, name: toolName, status: 'error', result: `Error: tool arguments are not valid JSON` });
+                        emit({ id: toolCall.id, name: toolName, args: {}, status: 'error', result: `Error: tool arguments are not valid JSON` });
                         continue;
                     }
+                    emit({ id: toolCall.id, name: toolName, args: toolArgs, status: 'running' });
                     const toolFunc = toolsMap[toolName];
                     const schema = tools.find(tool => tool.function.name === toolName)?.function.parameters;
                     const invalid = argumentError(toolArgs, schema);
@@ -267,7 +265,11 @@ export class AmonKernel {
                     } else if (toolFunc) {
                         try {
                             signal?.throwIfAborted();
-                            result = await withCancellation(signal, () => toolFunc(toolArgs, { signal }));
+                            const toolContext = { signal };
+                            if (['read_figma_design', 'apply_dga_standard'].includes(toolName)) {
+                                toolContext.onWarning = warning => warnings.push('Warning: ' + warning);
+                            }
+                            result = await withCancellation(signal, () => toolFunc(toolArgs, toolContext));
                             signal?.throwIfAborted();
                             if (typeof result === 'string' && result.startsWith('Action refused by user')) {
                                 refusedTool = toolName;
@@ -333,15 +335,18 @@ export class AmonKernel {
                 signal,
                 messages: [{ role: 'user', content: summaryPrompt }],
                 tools: [],
+                onWarning: warning => warnings?.push('Warning: ' + warning),
             });
             signal?.throwIfAborted();
             if (response?._amonModelWarning) warnings?.push('Warning: ' + response._amonModelWarning);
             const newSummary = JSON.parse(response.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim());
-            await this.memory.updateProjectSummary(newSummary);
-            console.log(chalk.dim('[Kernel] Project memory updated.'));
+            const memoryError = await this.memory.updateProjectSummary(newSummary);
+            if (typeof memoryError === 'string' && memoryError.startsWith('Error writing summary:')) {
+                warnings?.push('Warning: ' + memoryError);
+            }
         } catch (e) {
             if (isAbort(e, signal)) throw e;
-            console.error(chalk.yellow('[Kernel] Failed to update project memory:', e.message));
+            warnings?.push('Warning: Failed to update project memory: ' + e.message);
         }
     }
 }

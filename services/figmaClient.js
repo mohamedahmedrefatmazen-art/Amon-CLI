@@ -1,5 +1,3 @@
-import chalk from "chalk";
-
 const FIGMA_API_BASE = "https://api.figma.com/v1";
 
 export function parseFigmaUrl(url) {
@@ -14,15 +12,17 @@ export function parseFigmaUrl(url) {
     return { fileKey, nodeId };
 }
 
-export async function figmaRequest(path, token, retries = 3, backoff = 1000) {
+export async function figmaRequest(path, token, retries = 3, backoff = 1000, onWarning) {
     const res = await fetch(`${FIGMA_API_BASE}${path}`, {
         headers: { "X-Figma-Token": token },
     });
 
     if (res.status === 429 && retries > 0) {
-        console.log(chalk.yellow(`Figma API rate limited. Retrying in ${backoff}ms...`));
+        const warning = `Figma API rate limited. Retrying in ${backoff}ms...`;
+        if (onWarning) onWarning(warning);
+        else console.log(warning);
         await new Promise(resolve => setTimeout(resolve, backoff));
-        return figmaRequest(path, token, retries - 1, backoff * 2);
+        return figmaRequest(path, token, retries - 1, backoff * 2, onWarning);
     }
 
     if (!res.ok) {
@@ -94,7 +94,7 @@ export function summarizeNode(node, depth = 0, maxDepth = 6) {
     return lines.join("\n");
 }
 
-export async function readFigmaDesign(figmaUrl, token) {
+export async function readFigmaDesign(figmaUrl, token, { onWarning } = {}) {
     const parsed = parseFigmaUrl(figmaUrl);
     if (!parsed) {
         return "Error: that doesn't look like a valid Figma file URL.";
@@ -106,7 +106,10 @@ export async function readFigmaDesign(figmaUrl, token) {
     try {
         const data = await figmaRequest(
             `/files/${parsed.fileKey}/nodes?ids=${parsed.nodeId}`,
-            token
+            token,
+            3,
+            1000,
+            onWarning,
         );
         const nodeWrapper = data.nodes[parsed.nodeId];
         if (!nodeWrapper) {
@@ -114,7 +117,9 @@ export async function readFigmaDesign(figmaUrl, token) {
         }
         return summarizeNode(nodeWrapper.document);
     } catch (error) {
-        console.log(chalk.yellow(`Figma API error: ${error.message}`));
+        const warning = `Figma API error: ${error.message}`;
+        if (onWarning) onWarning(warning);
+        else console.log(warning);
         return `Error reading Figma design: ${error.message}`;
     }
 }

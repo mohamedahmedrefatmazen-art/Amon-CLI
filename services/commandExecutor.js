@@ -35,7 +35,6 @@ export async function executeCommand({ command, cwd }, { signal } = {}) {
   };
   try {
     const targetDirectory = cwd ? path.resolve(PROJECT_ROOT, cwd) : PROJECT_ROOT;
-    console.log(`Executing Shell Command: "${command}" in ${targetDirectory}...`);
 
     const running = execPromise(command, {
       cwd: targetDirectory,
@@ -62,11 +61,9 @@ export async function executeCommand({ command, cwd }, { signal } = {}) {
     if (outcome.error) throw outcome.error;
     const { stdout, stderr } = outcome.result;
     if (signal?.aborted) return cancelled;
-    console.log(`Command Finished Successfully.`);
     return `Command executed successfully:\nSTDOUT:\n${stdout}\n${stderr ? `STDERR:\n${stderr}` : ""}`;
   } catch (error) {
     if (signal?.aborted || error.name === "AbortError") return cancelled;
-    console.error(`Command Failed, please try again`);
     return `Command failed with error: ${error.message}\nSTDOUT: ${error.stdout || ""}\nSTDERR: ${error.stderr || ""}`;
   } finally {
     signal?.removeEventListener("abort", stopTree);

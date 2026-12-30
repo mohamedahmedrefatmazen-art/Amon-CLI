@@ -17,7 +17,7 @@ import * as ai from "./services/ai.js";
 import { setForcedModel, getLastModel } from "./services/aiClient.js";
 import { AmonKernel } from "./kernel/engine.js";
 import { renderMarkdown } from "./services/renderMarkdown.js";
-import { formatActivity, collapseOutput } from "./services/toolActivity.js";
+import { formatActivity, collapseOutput, isExpandOutputKey } from "./services/toolActivity.js";
 
 export { WELCOME_LINES };
 
@@ -124,7 +124,10 @@ function App({ initialMessages, startupModel = { selected: null, notice: null },
       }
       return;
     }
-    if (isThinking && !pendingAction && key.ctrl && inputChar.toLowerCase() === 'o') { setExpandedTool(value => !value); return; }
+    if (isExpandOutputKey(inputChar, key) && latestToolOutput && !pendingAction) {
+      setExpandedTool(value => !value);
+      return;
+    }
     if (!canSubmit(isThinking, pendingAction)) return;
 
     if (slashMatches.length > 0) {

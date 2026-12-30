@@ -1,4 +1,3 @@
-import chalk from 'chalk';
 import fs from 'node:fs/promises';
 import { readFile, resolveInsideProject, getCurrentProjectPath } from '../services/file-executer.js';
 import path from 'path';
@@ -28,7 +27,6 @@ export class MemoryManager {
     async loadDgaKnowledge() {
         try {
             const dgaPath = path.join(AMON_ROOT, 'dga-standard/COMPONENT_MAPPING.json');
-            console.log(chalk.dim('[MemoryManager] Attempting to load DGA knowledge from:', dgaPath));
             
             // We use fs directly here since readFile tool uses currentProjectPath (project root)
             const fs = await import('fs/promises');
@@ -36,7 +34,6 @@ export class MemoryManager {
             
             return JSON.parse(content);
         } catch (e) {
-            console.error(chalk.red('[MemoryManager] Failed to load DGA knowledge:'), e.message);
             return null;
         }
     }
@@ -50,7 +47,6 @@ export class MemoryManager {
                 path.join(this.memoryDir, this.summaryFile), getCurrentProjectPath()
             );
             if (error) throw new Error(error);
-            console.log(chalk.dim(`[MemoryManager] Attempting to write to: ${filePath}`));
             const content = JSON.stringify(updated, null, 2);
             const expected = Buffer.byteLength(content);
             await fs.mkdir(path.dirname(filePath), { recursive: true });
@@ -59,9 +55,8 @@ export class MemoryManager {
             if (size !== expected) {
                 throw new Error(`${filePath}: expected ${expected} bytes, found ${size}`);
             }
-            console.log(chalk.dim('[MemoryManager] Successfully wrote summary.'));
         } catch (e) {
-            console.error(chalk.red('[MemoryManager] Error writing summary:'), e.message);
+            return `Error writing summary: ${e.message}`;
         }
     }
 

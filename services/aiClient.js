@@ -1,4 +1,3 @@
-import chalk from 'chalk';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -308,8 +307,15 @@ async function withDeadline(call, signal, timeoutMs) {
 }
 
 export async function createChatCompletionWithFallback({
-    messages, tools, signal, onText, now = Date.now, timeoutMs = MODEL_CALL_TIMEOUT_MS,
+    messages, tools, signal, onText, onWarning, now = Date.now, timeoutMs = MODEL_CALL_TIMEOUT_MS,
 }) {
+    const warn = message => {
+        if (onWarning) {
+            try { onWarning(message); } catch {}
+        } else {
+            console.log(message);
+        }
+    };
     signal?.throwIfAborted();
     const task = activeTask;
     const request = { messages: pruneContext(messages), tools };
@@ -317,7 +323,7 @@ export async function createChatCompletionWithFallback({
     const disabledProviders = getDisabledProviders();
     const configured = tiers.filter(([provider]) => !disabledProviders.has(provider) && (clients[provider] || clients[provider + 'Key']));
     if (!configured.length) {
-        console.log(chalk.yellow('No API keys configured.'));
+        warn('No API keys configured.');
         return {
             choices: [{
                 message: { content: 'No API keys configured. Please set them using the configuration command.' }
@@ -347,7 +353,6 @@ export async function createChatCompletionWithFallback({
     }
 
     for (const [provider, label, models, firstChoice] of attempts) {
-        let announced = false;
         for (const model of models) {
             signal?.throwIfAborted();
             const id = provider + ':' + model;
@@ -358,11 +363,6 @@ export async function createChatCompletionWithFallback({
                 continue;
             }
             if (!forced && isCoolingDown(id, now())) continue;
-            if (forced) console.log(chalk.cyan(clients.redact('Using selected model: ' + id)));
-            if (!firstChoice && !announced && provider !== 'groq') {
-                console.log(chalk.magenta('Trying ' + label + '...'));
-                announced = true;
-            }
             let streamed = false;
             try {
                 const streamText = onText ? delta => { if (delta) { streamed = true; onText(delta); } } : undefined;
@@ -420,7 +420,7 @@ export async function createChatCompletionWithFallback({
                 if (kind === 'key') {
                     if (!rejectedProviders.has(provider)) {
                         rejectedProviders.set(provider, lastError);
-                        console.log(chalk.yellow(label + ' key was rejected (' + status + '). Skipping ' + label + ' for this session. Update the key with the configure command.'));
+                        warn(label + ' key was rejected (' + status + '). Skipping ' + label + ' for this session. Update the key with the configure command.');
                     }
                 } else if (kind === 'model') {
                     unavailableModels.add(id);
@@ -429,9 +429,9 @@ export async function createChatCompletionWithFallback({
                 }
                 if (forced) {
                     clearForcedModel();
-                    console.log(chalk.yellow('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...'));
+                    warn('Selected model failed: ' + lastError + '. Clearing selection and falling back to auto chain...');
                 } else {
-                    console.log(chalk.yellow(clients.redact(label + ' Model ' + model + ' failed (' + reason + '), trying next model')));
+                    warn(clients.redact(label + ' Model ' + model + ' failed (' + reason + '), trying next model'));
                 }
             }
         }

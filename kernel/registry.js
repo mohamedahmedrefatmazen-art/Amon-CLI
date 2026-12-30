@@ -15,7 +15,6 @@ import { proposePlan } from '../helper/planTools.js';
 import { getConfig } from '../services/config-service.js';
 import { connectToMcpServer } from '../services/mcpClient.js';
 import { webSearch } from '../services/webSearch.js';
-import chalk from 'chalk';
 
 const TOOL_DEFINITIONS_BY_NAME = new Map(
     Object.values(schemas).flat().map(definition => [definition.function.name, definition])
@@ -24,6 +23,11 @@ const TOOL_DEFINITIONS_BY_NAME = new Map(
 // MCP Integration
 let mcpCallTools = null;
 let mcpToolDefinitions = [];
+const registryWarnings = [];
+
+export function drainRegistryWarnings() {
+    return registryWarnings.splice(0);
+}
 
 async function initMcp() {
     const cliConfig = getConfig();
@@ -33,9 +37,8 @@ async function initMcp() {
             const github = await connectToMcpServer('https://api.githubcopilot.com/mcp/', githubToken);
             mcpToolDefinitions = github.tools;
             mcpCallTools = github.callTool;
-            console.log(chalk.green(`Connected to GitHub MCP — ${github.toolNames.length} tools available.`));
         } catch (error) {
-            console.log(chalk.yellow(`Could not connect to GitHub MCP: ${error.message}`));
+            registryWarnings.push(`Could not connect to GitHub MCP: ${error.message}`);
         }
     }
 }

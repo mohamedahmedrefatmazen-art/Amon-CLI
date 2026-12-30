@@ -14,7 +14,7 @@ export function setApprovalHandler(handler) {
 export async function requestApproval(actionDescription, { signal, diff } = {}) {
   if (signal?.aborted) return false;
   if (diff && acceptAllFiles) {
-    console.log(`Auto-accepted: ${actionDescription}`);
+    if (!approvalHandler) console.log(`Auto-accepted: ${actionDescription}`);
     return true;
   }
   try {

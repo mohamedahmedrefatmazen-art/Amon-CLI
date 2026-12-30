@@ -143,6 +143,19 @@ test('exhaustion reports the last model and status without the configured key', 
   });
 });
 
+test('provider failure warnings use onWarning when supplied', async () => {
+  create.mock.mockImplementation(async () => {
+    throw Object.assign(new Error('quota exceeded'), { status: 429 });
+  });
+  const warnings = [];
+  await assert.rejects(createChatCompletionWithFallback({
+    messages, onWarning: warning => warnings.push(warning), now: () => Date.now() + FAILED_MODEL_COOLDOWN_MS,
+  }), AllModelsFailedError);
+  assert.equal(warnings.length, model_list.length);
+  assert.ok(warnings.every(warning => warning.includes('trying next model')));
+  assert.ok(warnings.every(warning => !warning.includes('mock')));
+});
+
 test('pruneContext returns the same array below and at the limit', () => {
   assert.strictEqual(pruneContext(messages), messages);
   assert.strictEqual(pruneContext(messages, 4), messages);

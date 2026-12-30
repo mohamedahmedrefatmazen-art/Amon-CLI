@@ -23,6 +23,7 @@ mock.module('../kernel/registry.js', {
     namedExports: {
         getTools: () => ({ write_file_content: write, modify_project_structure: write, external: write, web_search: webSearch }),
         getToolDefinitions,
+        drainRegistryWarnings: () => [],
     },
 });
 mock.module('../services/file-executer.js', {
@@ -108,6 +109,25 @@ test('carries a model warning from a tool step into the final answer', async () 
     const kernel = new AmonKernel();
     assert.equal(await kernel.run('Try'), 'Warning: Model changed\nDone');
     assert.equal(kernel.messages.at(-1).content, 'Done');
+});
+
+test('carries provider fallback warnings into the final answer', async () => {
+    provider = async request => {
+        request.onWarning('Provider failed, trying another model');
+        return textReply('Done');
+    };
+    assert.equal(await new AmonKernel().run('Try'), 'Warning: Provider failed, trying another model\nDone');
+});
+
+test('reports a project memory write failure through the final answer', async () => {
+    provider = createMockProvider([
+        toolCallReply('write_file_content', { filePath: 'x.txt', code: '' }),
+        textReply('Done'),
+        textReply('{}'),
+    ]);
+    const kernel = new AmonKernel();
+    kernel.memory.updateProjectSummary = () => 'Error writing summary: disk full';
+    assert.equal(await kernel.run('Write a file'), 'Warning: Error writing summary: disk full\nDone');
 });
 
 test('restores saved history only on the first run', async () => {
@@ -265,7 +285,11 @@ test('returns one tool error for malformed JSON and continues the session', asyn
 
     const events = [];
     assert.equal(await new AmonKernel().run('Write a file', { onTool: event => events.push(event) }), 'Done');
-    assert.deepEqual(events.map(event => event.status), ['running', 'error']);
+    assert.deepEqual(events.map(event => event.status), ['error']);
+    assert.deepEqual(events[0], {
+        id: 'call_1', name: 'write_file_content', args: {}, status: 'error',
+        result: 'Error: tool arguments are not valid JSON',
+    });
     const results = provider.calls.at(-1).messages.filter(message => message.role === 'tool');
     assert.equal(results.length, 1);
     assert.equal(results[0].tool_call_id, 'call_1');
@@ -288,6 +312,15 @@ test('emits running and done tool activity around a successful call', async () =
         { id: 'call_1', name: 'external', status: 'running' },
         { id: 'call_1', name: 'external', status: 'done' },
     ]);
+    assert.deepEqual(events[0].args, { value: 1 });
+});
+
+test('a normal tool turn writes nothing to console.log', async t => {
+    const log = mock.method(console, 'log');
+    t.after(() => log.mock.restore());
+    provider = createMockProvider([toolCallReply('external', { value: 1 }), textReply('Done')]);
+    await new AmonKernel().run('Run external');
+    assert.equal(log.mock.callCount(), 0);
 });
 
 test('allows an external tool without a schema', async () => {

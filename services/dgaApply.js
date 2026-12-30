@@ -2,7 +2,6 @@ import { readFile, writeFileContentToDisk, listFiles, readFolder } from './file-
 import { createChatCompletionWithFallback } from './aiClient.js';
 import { getCurrentProjectPath } from './file-executer.js';
 import { getComponent } from '../helper/brain.js';
-import chalk from 'chalk';
 import path from 'path';
 import fs from 'fs/promises';
 
@@ -96,7 +95,6 @@ export async function applyDgaStandard(ctx = {}) {
     const report = [];
 
     for (const file of targetFiles) {
-        console.log(chalk.blue(`Analyzing ${file}...`));
         let fileContent = await readFile({ filePath: file });
         if (signal?.aborted) return CANCELLED;
         if (fileContent.startsWith('Error:')) return fileContent;
@@ -129,6 +127,7 @@ export async function applyDgaStandard(ctx = {}) {
                     messages: [{ role: 'user', content: prompt }],
                     tools: [],
                     signal,
+                    onWarning: ctx.onWarning,
                 });
                 if (signal?.aborted) return CANCELLED;
                 const analysis = extractJson(completion.choices[0].message.content);
@@ -149,7 +148,6 @@ export async function applyDgaStandard(ctx = {}) {
             const result = await writeFileContentToDisk({ filePath: file, code: fileContent }, { signal });
             if (signal?.aborted || result.startsWith('Cancelled by user')) return CANCELLED;
             if (result.startsWith('Action refused by user') || result.startsWith('Error:')) return result;
-            console.log(chalk.green(`  Updated ${file} to match DGA standard.`));
         }
     }
 

@@ -41,20 +41,23 @@ test('project memory writes and merges UTF-8 JSON without approval', async () =>
   assert.equal(data.currentFocus, 'ملخص');
   assert.deepEqual(data.keyDecisions, ['keep']);
   assert.ok(Number.isInteger(data.lastUpdated));
+  assert.equal(await fs.stat(path.join(dir, 'project-summary.json')).then(() => true), true);
   assert.doesNotMatch(output(error), /Error writing summary/);
-  assert.match(output(log), /Successfully wrote summary/);
-});
-
-test('blocked memory directory logs the filesystem error without success', async () => {
-  await fs.writeFile(dir, 'blocked');
-  await memory.updateProjectSummary({});
-  assert.match(output(error), /Error writing summary:.*(EEXIST|ENOTDIR|EPERM)/);
   assert.doesNotMatch(output(log), /Successfully wrote summary/);
 });
 
-test('a size mismatch prevents a success message', async t => {
+test('blocked memory directory returns an error without success output', async () => {
+  await fs.writeFile(dir, 'blocked');
+  const result = await memory.updateProjectSummary({});
+  assert.match(result, /^Error writing summary:.*(EEXIST|ENOTDIR|EPERM)/);
+  assert.doesNotMatch(output(error), /Error writing summary/);
+  assert.doesNotMatch(output(log), /Successfully wrote summary/);
+});
+
+test('a size mismatch is returned as an error', async t => {
   t.mock.method(fs, 'stat', async () => ({ size: 0 }));
-  await memory.updateProjectSummary({});
-  assert.match(output(error), /expected \d+ bytes, found 0/);
+  const result = await memory.updateProjectSummary({});
+  assert.match(result, /^Error writing summary:.*expected \d+ bytes, found 0/);
+  assert.doesNotMatch(output(error), /expected \d+ bytes, found 0/);
   assert.doesNotMatch(output(log), /Successfully wrote summary/);
 });

@@ -73,7 +73,6 @@ export async function buildProjectFromBlueprint(blueprint, outputRootDir = proce
   const plan = await planBlueprint(blueprint, projectPath, signal);
   if (plan.error) return plan.error;
 
-  console.log(`\n Executing Tool: Building files at ${projectPath}`);
   
   const approved = await approve(`Build project structure at ${projectPath}`, signal);
   if (signal?.aborted) return cancelled();
@@ -98,7 +97,6 @@ export async function buildProjectFromBlueprint(blueprint, outputRootDir = proce
       if (type === 'directory') {
         await ensureDirectory(target);
         if (signal?.aborted) return cancelled(results);
-        console.log(`Created Directory: ${path.relative(projectPath, target)}`);
       } else if (type === 'file') {
         await ensureDirectory(path.dirname(target));
         if (signal?.aborted) return cancelled(results);
@@ -116,7 +114,6 @@ export async function buildProjectFromBlueprint(blueprint, outputRootDir = proce
         // Existing placeholders can contain code written by the nested tree.
         const expected = Buffer.byteLength(content);
         if (!existing && size !== expected) return `Error: expected ${expected} bytes in ${target}, found ${size}.`;
-        if (!existing) console.log(`Written File: ${path.relative(projectPath, target)}`);
       }
     }
   } catch (error) {
@@ -342,7 +339,6 @@ export async function listFiles({ directory }) {
 
   try {
     const files = await getFiles(targetDir);
-    console.log(`Listed ${files.length} files in ${directory || '(root)'} recursively`);
     return files.length > 0 ? files.join('\n') : '(directory is empty)';
   } catch (error) {
     return `Error: could not read directory "${directory || '(root)'}": ${error.message}`;
@@ -533,7 +529,6 @@ export async function saveSession(messages, currentProjectPath) {
   try {
     await fs.writeFile(SESSION_FILE, jsonString, 'utf-8');
   } catch (error) {
-    console.warn('Failed to save session:', error.message);
   }
 }
 export function getCurrentProjectPath() {
@@ -549,12 +544,10 @@ export async function loadSession() {
       currentProjectPath = sessionData.currentProjectPath;
       return sessionData.messages;
     } else {
-      console.log(chalk.yellow(`Session belongs to a different project. Starting fresh.`));
       return [];
     }
   } catch (error) {
     if (error.code !== 'ENOENT') {
-      console.log(chalk.yellow(`Warning: could not load prior session (${error.message}). Starting fresh.`));
     }
     return [];
   }
@@ -568,9 +561,7 @@ export async function archiveCurrentSession() {
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const archivePath = path.join(APP_DATA_DIR, `.session-archive-${timestamp}.json`);
         await fs.rename(SESSION_FILE, archivePath);
-        console.log(chalk.gray(`Previous session archived to ${archivePath}`));
     } catch (error) {
-        console.log(chalk.yellow(`Could not archive previous session: ${error.message}`));
     }
 } 
 export async function modifyProjectStructure({ actions }, { signal } = {}) {
@@ -659,7 +650,6 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
   try {
     await fs.access(projectPath);
     if (signal?.aborted) return cancelled();
-    console.log(chalk.red(`\n Project directory "${projectPath}" already exists.`));
     return `Error: Project directory "${projectPath}" already exists. Please use incremental modification tools instead.`;
   } catch (error) {
     // Directory doesn't exist, proceed.
@@ -671,7 +661,6 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
     return "Action refused by user.";
   }
 
-  console.log(`\n Creating skeleton at ${projectPath}`);
   const results = [];
   const errors = [];
   for (const dir of ['', ...directories]) {
@@ -682,7 +671,6 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
       results.push(`Created directory: ${target}`);
       if (signal?.aborted) return cancelled(results);
       await verifyCreated(target, 'directory');
-      if (dir) console.log(`Created Directory: ${dir}`);
     } catch (error) {
       if (signal?.aborted) return cancelled(results);
       errors.push(`Error creating directory ${target}: ${error.message}`);
@@ -701,7 +689,6 @@ export async function createProjectSkeleton({ projectName, directories = [], fil
       results.push(`Created file: ${file}`);
       if (signal?.aborted) return cancelled(results);
       await verifyCreated(fullFilePath, 'file');
-      console.log(`Created Empty File: ${file}`);
     } catch (error) {
       errors.push(`Error creating file ${file}: ${error.message}`);
     }

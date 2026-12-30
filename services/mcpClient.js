@@ -1,6 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import chalk from "chalk";
 
 export async function connectToMcpServer(url, bearerToken, clientName = "amon-cli") {
     const transport = new StreamableHTTPClientTransport(new URL(url), {
@@ -37,7 +36,6 @@ export async function connectToMcpServer(url, bearerToken, clientName = "amon-cl
                 .map((b) => b.text);
             return textParts.length > 0 ? textParts.join("\n") : JSON.stringify(result.content);
         } catch (error) {
-            console.log(chalk.yellow(`MCP tool ${name} failed: ${error.message}`));
             return `Error calling ${name}: ${error.message}`;
         }
     }
