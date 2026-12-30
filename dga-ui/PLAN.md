@@ -1,4 +1,4 @@
-# DGA UI Library Plan (Phase 5)
+# DGA UI Library Plan
 
 Dec 30, 2026 · @Mohammed
 
@@ -22,14 +22,14 @@ No Figma MCP and no paid Figma plan: we read Figma through the REST API with a p
 ## Decisions (owner, Dec 30, 2026)
 
 - **Technology:** Web Components (custom elements), framework-agnostic. Angular wrappers can come later.
-- **Location:** folder `dga-ui/` inside Amon-CLI, built as its own npm package (own `package.json`) so it can be copied or published later without depending on Amon's code.
-- **Branch:** `feature/dga-ui` (one branch for the phase, same rules as Phases 0–4).
+- **Location:** its own folder and git repo (`D:\dga-ui`), fully independent of Amon, to use in any project and first in the owner's new work (owner, Dec 30, 2026). It was started inside Amon-CLI on `feature/dga-ui` and is moved out with its history after D1.
+- **Token:** `FIGMA_ACCESS_TOKEN` in `dga-ui/.env` (git-ignored) or as an environment variable; never Amon's `.env`.
 - **Started:** planning in parallel with the Phase 3 smoke run.
 - **Figma is the single source of truth.** DGA docs, guides and the old DGA Angular packages (`@dga/core`, `dga-design-system`) are not used (owner, Dec 30, 2026). Names, states, sizes, colors and spacing come only from the Figma file.
 
 ## Rules
 
-- The Figma token is never pasted in chat, printed, logged or committed. It lives in Amon's `.env` as `FIGMA_ACCESS_TOKEN` (or `amon key setup`), read-only scope `file_content:read`.
+- The Figma token is never pasted in chat, printed, logged or committed. It lives in `dga-ui/.env` as `FIGMA_ACCESS_TOKEN` (git-ignored) or an environment variable, read-only scope `file_content:read`.
 - Figma data pulled from the API is saved under `dga-ui/figma/` (JSON + reference PNGs) so work and tests never depend on the network.
 - Every component: all Figma states, keyboard support, screen-reader labels, **RTL and Arabic**, and a test.
 - New dependencies (for the library or its tests) need an owner gate, like in Amon.
