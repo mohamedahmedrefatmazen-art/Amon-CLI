@@ -4,10 +4,18 @@ Dec 30, 2026 · @Mohammed
 
 ## Goal
 
-Build our own DGA component library from the DGA Figma source, so that:
+Build our own DGA component library from the DGA Figma source: a ready package you install and import, with every component carrying all its Figma styles and states built in.
 
-1. **Any website can use it** (Angular, React, Vue or plain HTML), now and in future projects.
-2. **Amon can use it** to generate DGA pages and to convert non-DGA websites to DGA.
+```js
+import 'dga-ui/button';            // or: import { DgaButton } from 'dga-ui';
+```
+```html
+<dga-button variant="primary" size="large" disabled>Send</dga-button>
+```
+
+- **Any website can use it** (Angular, React, Vue or plain HTML), now and in future projects.
+- Figma is used **once, at build time**: pull all states, build each component from them, confirm with a picture test. Using the library never runs Amon, reads DGA documents or checks Figma.
+- Amon integration is **later, not now** (step D5).
 
 No Figma MCP and no paid Figma plan: we read Figma through the REST API with a personal access token, which works on the free plan.
 
@@ -74,7 +82,7 @@ Each component: form participation (`ElementInternals`) where it is a form field
 - [ ] `manifest/dga-manifest.json` generated from the components: tag, props, states, events, slots, examples, the Figma component it comes from.
 - [ ] `docs/` preview page with every component and state, LTR and RTL.
 
-### D5. Plug into Amon
+### D5. Plug into Amon (later, not now; owner, Dec 30, 2026)
 - [ ] Amon's DGA tools read `dga-manifest.json` (replace the current tag-only matching in `services/dgaApply.js` and the Angular-only `generate_dga_component`).
 - [ ] Figma-to-page: `read_figma_design` output mapped to library components.
 - [ ] **DGA migration workflow:** scan the whole project (every folder and framework), map each UI element to a DGA component/token, propose a page-by-page plan for approval, apply with `edit_file` (diff per change), and report what is left.
