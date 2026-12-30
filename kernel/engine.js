@@ -4,6 +4,7 @@ import { SYSTEM_INSTRUCTION, composeSystemPrompt } from '../ai/prompts.js';
 import { saveSession, loadSession, getCurrentProjectPath } from '../services/file-executer.js';
 import { MemoryManager } from './memory.js';
 import { getConfig } from '../services/config-service.js';
+import { getAvailableModels } from '../services/modelSelector.js';
 import { resetTaskApproval } from '../services/approvalGate.js';
 
 const RAG_KEYWORDS = /\bdga\b|design system|design tokens|figma/i;
@@ -85,7 +86,10 @@ export class AmonKernel {
 
     async getSystemPrompt() {
         const context = await this.memory.getContextPrompt();
-        return `${composeSystemPrompt(this.activeModes)}\n\n${context}`;
+        const available = getAvailableModels();
+        const modelLines = Object.entries(available).flatMap(([provider, models]) => models.map(model => `${provider}: ${model}`));
+        const modelInfo = `Amon models currently available (providers with a configured key and enabled): ${modelLines.length ? modelLines.join(', ') : 'none'}.`;
+        return `${composeSystemPrompt(this.activeModes)}\n\n${modelInfo}\n\n${context}`;
     }
 
     async detectIntent(userPrompt, signal, warnings = []) {

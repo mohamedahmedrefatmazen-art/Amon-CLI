@@ -43,4 +43,6 @@ test('the system prompt starts with today\'s date and tells the model to search 
   assert.ok(prompt.startsWith("Today's date is 2026-12-29.\n\n"));
   assert.match(SYSTEM_INSTRUCTION, /do not answer from memory: say you are searching online, call web_search/);
   assert.match(SYSTEM_INSTRUCTION, /'Sources:' list/);
+  assert.match(SYSTEM_INSTRUCTION, /For questions about Amon's models, tools, commands, or settings, answer from the Amon information/);
+  assert.match(SYSTEM_INSTRUCTION, /Do not use web_search for these questions/);
 });

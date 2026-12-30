@@ -8,6 +8,7 @@ import { createMockProvider, textReply, toolCallReply } from './helpers/mockProv
 let provider;
 const getConfig = mock.fn(() => ({}));
 mock.module('../services/config-service.js', { namedExports: { getConfig } });
+mock.module('../services/modelSelector.js', { namedExports: { getAvailableModels: () => ({ gemini: ['gemini-test'] }) } });
 const saveSession = mock.fn();
 const loadSession = mock.fn(async () => []);
 const write = mock.fn(() => 'written');
@@ -38,6 +39,12 @@ mock.module('../kernel/memory.js', {
     } },
 });
 const { AmonKernel } = await import('../kernel/engine.js');
+
+test('system prompt includes the available Amon model list', async () => {
+    const kernel = new AmonKernel();
+    const prompt = await kernel.getSystemPrompt();
+    assert.match(prompt, /Amon models currently available.*gemini: gemini-test/);
+});
 
 test('abort stops a pending model request and saves valid history', { timeout: 1500 }, async () => {
     const controller = new AbortController();
