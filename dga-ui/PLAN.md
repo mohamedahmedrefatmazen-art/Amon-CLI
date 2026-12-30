@@ -17,7 +17,7 @@ No Figma MCP and no paid Figma plan: we read Figma through the REST API with a p
 - **Location:** folder `dga-ui/` inside Amon-CLI, built as its own npm package (own `package.json`) so it can be copied or published later without depending on Amon's code.
 - **Branch:** `feature/dga-ui` (one branch for the phase, same rules as Phases 0–4).
 - **Started:** planning in parallel with the Phase 3 smoke run.
-- The existing DGA Angular packages (`@dga/core`, `dga-design-system` `.tgz`, see `dga-skill-plan.md`) are a **reference**, not a dependency.
+- **Figma is the single source of truth.** DGA docs, guides and the old DGA Angular packages (`@dga/core`, `dga-design-system`) are not used (owner, Dec 30, 2026). Names, states, sizes, colors and spacing come only from the Figma file.
 
 ## Rules
 
@@ -47,7 +47,7 @@ dga-ui/
 ### D0. Inputs from the owner
 - [ ] Figma file link(s) for the DGA components (file key + node ids of the component pages).
 - [ ] Figma personal access token added to `.env` as `FIGMA_ACCESS_TOKEN` (read-only).
-- [ ] The DGA component list and any DGA docs to follow (usage rules, do/don't).
+- [ ] Which Figma pages/frames hold the components (the component list is read from Figma itself).
 - [ ] Check whether the DGA file keeps colors/spacing as **Variables**. The REST Variables API is Enterprise-only; if they are Variables, export them once with a free plugin into `dga-ui/figma/variables.json`.
 
 ### D1. Figma extraction script
