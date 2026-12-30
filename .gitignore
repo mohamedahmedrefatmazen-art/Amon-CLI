@@ -184,3 +184,5 @@ login-page-semantic.ts
 Projects/
 skills/
 old-transform.txt
+# DGA UI library plan is tracked (overrides plan.md above)
+!dga-ui/PLAN.md
