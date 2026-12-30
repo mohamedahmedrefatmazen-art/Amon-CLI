@@ -392,6 +392,7 @@ export async function createChatCompletionWithFallback({
                         for (const call of delta?.tool_calls ?? []) {
                             const item = assembled.get(call.index) ?? { id: '', type: 'function', function: { name: '', arguments: '' } };
                             if (call.id) item.id = call.id;
+                            if (call.thought_signature) item.thought_signature = call.thought_signature;
                             if (call.function?.name) item.function.name += call.function.name;
                             if (call.function?.arguments) item.function.arguments += call.function.arguments;
                             assembled.set(call.index, item);

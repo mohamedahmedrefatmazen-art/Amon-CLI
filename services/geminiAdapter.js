@@ -65,7 +65,8 @@ function convertMessagesForGemini(messages) {
                         functionCall: {
                             name: tc.function.name,
                             args
-                        }
+                        },
+                        ...(tc.thought_signature ? { thoughtSignature: tc.thought_signature } : {})
                     });
                 }
             }
@@ -110,6 +111,7 @@ function convertGeminiResponseToOpenAIShape(response) {
                 name: fc.functionCall.name,
                 arguments: JSON.stringify(fc.functionCall.args || {}),
             },
+            ...(fc.thoughtSignature ? { thought_signature: fc.thoughtSignature } : {}),
         }));
     }
 
