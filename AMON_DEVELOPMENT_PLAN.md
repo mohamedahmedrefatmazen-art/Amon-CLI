@@ -151,6 +151,7 @@ Branch: `feature/ui`. The goal is to see what Amon is doing while it does it, an
 - [x] ✅ (U1; real app: typing /cl lists /clear and /clear-memory; /help prints all five commands) **Slash command menu:** typing `/` shows the commands with a short description, plus a new `/help`.
 - [x] ✅ (U1; real app shows "You:" and "Amon:") **Role names:** `You` and `Amon` in different colors instead of `user:` and `agent:`.
 - [x] ✅ (U1; welcome is two lines, the 30-day key line and brain-keyword guard are gone) **Cleanup:** remove the “brain keywords” guard, and cut the welcome message down to two lines.
+- [x] ✅ **Fixes from the owner's real run** (F1; prompt "what models do you support" with only a Gemini key failed with `Function call is missing a thought_signature`): 059edb3 keeps Gemini 3 `thoughtSignature` on tool calls through reply, stream merging and history, so tool calls on Gemini no longer break the turn; 33705c2 hides `web_search` when there is no enabled OpenRouter key; 27dea2e answers questions about Amon itself from its real model list instead of searching. `npm test` 214/214 (coordinator run; the abort test failed only inside the worker's sandbox and passes 3/3 here).
 
 The phase is done when every scenario in `SMOKE-TESTS.md` passes in the new interface, with no inquirer or ora output appearing inside Ink.
 
